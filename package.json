@@ -1,0 +1,23 @@
+{
+  "name": "welldropp-workos",
+  "version": "1.0.0",
+  "private": true,
+  "description": "WellDropp WorkOS — Internal Workforce, Project, R&D & Computer Vision Operations Platform",
+  "scripts": {
+    "backend:dev": "npm --prefix backend run dev",
+    "backend:build": "npm --prefix backend run build",
+    "backend:start": "npm --prefix backend run start",
+    "backend:test": "npm --prefix backend run test",
+    "backend:typecheck": "npm --prefix backend run typecheck",
+    "backend:seed": "npm --prefix backend run seed",
+    "mobile:start": "npm --prefix mobile run start",
+    "mobile:typecheck": "npm --prefix mobile run typecheck",
+    "mobile:test": "npm --prefix mobile run test",
+    "mobile:android": "npm --prefix mobile run android",
+    "typecheck": "npm run backend:typecheck && npm run mobile:typecheck",
+    "test": "npm run backend:test && npm run mobile:test"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
