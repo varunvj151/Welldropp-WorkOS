@@ -76,3 +76,4 @@ backend/edge/worker-configuration.d.ts
 key.properties
 keystore.properties
 *service_account*.json
+docs/RELEASE_STATUS.render.local.md
