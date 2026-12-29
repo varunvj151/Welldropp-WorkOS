@@ -15,6 +15,8 @@
 
 The rerun at the source changes in 88bcdb5 and 13f322e covers missing, excessive and wrong-database roles, Worker response headers and upload limits, and generated signing configuration. Signing checks exercised the plugin output only. The Firebase service account obtained a messaging token and a read-only Android app lookup returned HTTP 200 with matching identifiers. No push was sent. No hosted workflow or two-device test ran. Load measurements below are from the earlier migration run.
 
+After reconnecting to varun, the Worker typecheck, dry run and all 10 Worker tests passed again with the dedicated storage settings. Read-only metadata showed one private bucket with no bucket-specific size or MIME restrictions, object RLS enabled and no object or bucket policies. No objects or pending multipart uploads were present. An unsigned IPv4 request for a nonexistent S3 key returned 403 after a Node timeout. This does not prove denial for existing files. The live verifier stopped before upload because the key pair was absent.
+
 See [reproduction commands](CLOUDFLARE_DEPLOYMENT.md). Windows, Node 24.14.1, Wrangler 4.177.0, Miniflare 5.20261217.1, workerd 1.20261217.1, local single-member MongoDB 8.3.16 replica sets. The local Worker simulator used compatibility date 2026-12-17, the installed runtime date. Deployment config targets 2026-12-29. Local runtimes cannot certify the hosted date, resource limits, Atlas 8.0, TLS or actual provider behavior.
 
 ## What ran
