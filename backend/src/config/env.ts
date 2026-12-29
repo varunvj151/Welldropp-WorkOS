@@ -57,6 +57,20 @@ if (!parsed.success) {
 
 export const env = parsed.data;
 
+function validAtlasUri(value: string) {
+  try {
+    const uri = new URL(value);
+    if (uri.protocol !== 'mongodb+srv:' || uri.port || uri.hash ||
+        !/^(?:[a-z0-9-]+\.)+mongodb\.net$/i.test(uri.hostname) ||
+        !['/', '/varunvj151_db_user'].includes(uri.pathname)) return false;
+    for (const [key, setting] of uri.searchParams) {
+      if (/^(tls|ssl)$/i.test(key) && setting !== 'true') return false;
+      if (/^(tlsInsecure|tlsAllowInvalid|sslValidate|tlsDisable|proxy|directConnection)/i.test(key)) return false;
+    }
+    return true;
+  } catch { return false; }
+}
+
 export function validateProduction(config: typeof env) {
   if (config.NODE_ENV !== 'production') return;
   const { JWT_ACCESS_SECRET: access, JWT_REFRESH_SECRET: refresh } = config;
@@ -66,9 +80,7 @@ export function validateProduction(config: typeof env) {
   if (config.BCRYPT_ROUNDS < 10 || !/^(?:[1-9]|[1-5][0-9]|60)m$/.test(config.JWT_ACCESS_EXPIRES_IN) ||
       !/^(?:[1-9]|[12][0-9]|30)d$/.test(config.JWT_REFRESH_EXPIRES_IN))
     throw new Error('Invalid production password or token settings');
-  if (config.MONGODB_DB_NAME !== 'varunvj151_db_user' ||
-      !/^mongodb\+srv:\/\/[^/]+\.mongodb\.net\//i.test(config.MONGODB_URI) ||
-      /tlsInsecure|allowInvalid|(?:tls|ssl)=false/i.test(decodeURIComponent(config.MONGODB_URI)))
+  if (config.MONGODB_DB_NAME !== 'varunvj151_db_user' || !validAtlasUri(config.MONGODB_URI))
     throw new Error('Production Atlas configuration required');
   if (config.STORAGE_PROVIDER !== 's3' || config.S3_PUBLIC_URL ||
       !/^https:\/\/[a-z0-9-]+(?:\.storage)?\.supabase\.co\/storage\/v1\/s3\/?$/i.test(config.S3_ENDPOINT) ||

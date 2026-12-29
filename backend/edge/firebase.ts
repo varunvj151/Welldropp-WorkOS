@@ -36,7 +36,7 @@ async function authorize() {
 export function getFirebaseMessaging() {
   if (!isFirebaseReady()) return null;
   return { async sendEachForMulticast(input: MulticastMessage) {
-    const bearer = await authorize();
+    let bearer = await authorize();
     const a = input.android, n = a?.notification;
     const android = { priority:a?.priority?.toUpperCase(), ttl: Math.floor((a?.ttl ?? 0)/1000)+'s',
       notification:{ channel_id:n?.channelId, sound:n?.sound, tag:n?.tag, color:n?.color,
@@ -45,13 +45,21 @@ export function getFirebaseMessaging() {
     const responses = [];
     for (const token of input.tokens) {
       try {
-        const result = await fetch('https://fcm.googleapis.com/v1/projects/'+env.FIREBASE_PROJECT_ID+'/messages:send',{
+        const send = () => fetch('https://fcm.googleapis.com/v1/projects/'+env.FIREBASE_PROJECT_ID+'/messages:send',{
           method:'POST',redirect:'manual',signal:AbortSignal.timeout(8000),
           headers:{Authorization:'Bearer '+bearer,'Content-Type':'application/json'},
           body:JSON.stringify({message:{token, notification:input.notification, data:input.data, android}})
         });
+        let result = await send();
+        // Only retry explicit authentication rejection. A timeout may have delivered the push.
+        if (result.status === 401) {
+          await result.body?.cancel();
+          if (cached?.bearer === bearer) cached = undefined;
+          bearer = await authorize();
+          result = await send();
+          if (result.status === 401 && cached?.bearer === bearer) cached = undefined;
+        }
         const body = await result.json() as { name?:string; error?:{details?:{errorCode?:string}[]} };
-        if (result.status === 401) cached = undefined;
         const gone = result.status === 404 && body.error?.details?.some(d=>d.errorCode==='UNREGISTERED');
         responses.push(result.ok && body.name ? {success:true} :
           {success:false,error:{code:gone?'messaging/registration-token-not-registered':'messaging/send-failed'}});

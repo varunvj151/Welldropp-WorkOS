@@ -133,7 +133,7 @@ router.delete(
   validate(z.object({ token: z.string().min(1) })),
   asyncHandler(async (req, res) => {
     await DeviceToken.updateOne(
-      { token: req.body.token, userId: req.user!.id },
+        { token: req.body.token, userId: req.user!.id, sid: req.user!.sid },
       { $set: { active: false } }
     );
     res.json({ success: true, data: { removed: true } });

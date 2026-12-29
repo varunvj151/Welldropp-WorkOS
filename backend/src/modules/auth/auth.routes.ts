@@ -232,13 +232,11 @@ router.post(
   '/logout',
   authenticate,
   asyncHandler(async (req, res) => {
-    const deviceToken = typeof req.body?.deviceToken === 'string' ? req.body.deviceToken : null;
     await User.updateOne({ _id: req.user!.id }, { $pull: { refreshTokens: { sid: req.user!.sid } } });
     disconnectUser(req.user!.id, req.user!.sid);
 
-    await DeviceToken.updateMany({ userId: req.user!.id,
-      $or: [{ sid: req.user!.sid }, ...(deviceToken ? [{ token: deviceToken }] : [])],
-    }, { $set: { active: false } });
+    // A delayed logout must not unregister a newer session on the same phone.
+    await DeviceToken.updateMany({ userId: req.user!.id, sid: req.user!.sid }, { $set: { active: false } });
 
     await logAudit({
       req,

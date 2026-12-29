@@ -66,6 +66,14 @@ it('isolates account caches and pending work through logout and return', async()
   expect(send).toHaveBeenCalledTimes(1);
   expect(await getOfflineQueue()).toHaveLength(0);
 });
+it('prevents a queued refresh from overwriting a subsequent account',async()=>{
+  const old = saveTokens('obsolete-access','obsolete-refresh');
+  const rejected = expect(old).rejects.toThrow('Account changed');
+  await login('second');
+  await rejected;
+  expect(await getAccessToken()).toBe('second-access');
+  expect(await getRefreshToken()).toBe('second-refresh');
+});
 it('keeps ambiguous legacy items isolated', async()=>{
   await AsyncStorage.setItem('@welldropp/offline_queue_v1','[{}]');
   await flushOfflineQueue();

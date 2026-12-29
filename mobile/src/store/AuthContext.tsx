@@ -6,8 +6,6 @@ import { apiRequest, setSessionExpiredListener } from '../services/api';
 import {
   clearTokens,
   getAccessToken,
-  getRefreshToken,
-  getStoredPushToken,
   saveTokens,
 } from '../services/authStorage';
 import {
@@ -194,23 +192,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logout = useCallback(async () => {
     clearToasts();
     setSessionOwner();
+    const departing = session();
     disconnectSocket();
     try {
-      const [refreshToken, deviceToken] = await Promise.all([
-        getRefreshToken(),
-        getStoredPushToken(),
-      ]);
-      await apiRequest('/auth/logout', {
-        method: 'POST',
-        body: { refreshToken, deviceToken },
-      }).catch(() => {});
+      await apiRequest('/auth/logout', { method: 'POST' }).catch(() => {});
     } finally {
-      disconnectSocket();
-      await clearTokens();
-      setUser(null);
-      setUnreadCount(0);
-      await Notifications.setBadgeCountAsync(0).catch(() => {});
-      router.replace('/(auth)/login');
+      if (departing === session()) {
+        disconnectSocket();
+        await clearTokens();
+        setUser(null);
+        setUnreadCount(0);
+        await Notifications.setBadgeCountAsync(0).catch(() => {});
+        if (departing === session()) router.replace('/(auth)/login');
+      }
     }
   }, [clearToasts]);
 

@@ -25,6 +25,12 @@ it('rejects missing secrets, weak bcrypt, wrong database, unsafe origins and eph
     { S3_PUBLIC_URL: 'https://example.invalid' }, { S3_ENDPOINT: 'https://localhost' }])
     expect(() => validateProduction({ ...config, ...patch })).toThrow();
 });
+it('rejects mismatched Atlas paths and insecure or redirected connection options', () => {
+  for (const suffix of ['another_db','?tls=false','?tls%41llowInvalidCertificates=true',
+    '?proxyHost=localhost','?sslValidate=false','?tlsDisableOCSPEndpointCheck=true'])
+    expect(() => validateProduction({...config,MONGODB_URI:config.MONGODB_URI+suffix})).toThrow();
+  expect(() => validateProduction({...config,MONGODB_URI:config.MONGODB_URI+'varunvj151_db_user?retryWrites=true&tls=true'})).not.toThrow();
+});
 it('never falls back to local storage when S3 is incomplete', async () => {
   Object.assign(env, config, { S3_BUCKET: '' });
   expect(getStorageStatus().configured).toBe(false);

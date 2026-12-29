@@ -174,12 +174,14 @@ export const JobLease = mongoose.model('JobLease', new mongoose.Schema({
   _id: String, owner: String, until: Date, lastSuccess: Date, lastFailure: Date, failures: Number,
 }, { collection: 'job_leases' }));
 
-export async function runClaimed<T>(name: string, work: () => Promise<T>): Promise<T | undefined> {
+export async function runClaimed<T>(name: string, work: () => Promise<T>, slot?: Date): Promise<T | undefined> {
   if (mongoose.connection.readyState !== 1) throw new Error('Database unavailable');
   const owner = randomUUID();
   const now = new Date();
   try {
-    await JobLease.findOneAndUpdate({ _id: name, until: { $lte: now } }, {
+    await JobLease.findOneAndUpdate({ _id: name, until: { $lte: now },
+      ...(slot ? { $or: [{ lastSuccess: { $exists: false } }, { lastSuccess: { $lt: slot } }] } : {}),
+    }, {
       $set: { owner, until: new Date(now.getTime() + 300000) },
     }, { upsert: true });
   } catch (err) {
@@ -199,9 +201,9 @@ export async function runClaimed<T>(name: string, work: () => Promise<T>): Promi
   }
 }
 
-export const runDeadlineAndOverdueSweep = () => runClaimed('deadlines', sweep);
-export const runRecurringTaskGenerator = () => runClaimed('recurrence', generate);
-export const runCleanup = () => runClaimed('upload-cleanup', async () => {
+export const runDeadlineAndOverdueSweep = (slot?: Date) => runClaimed('deadlines', sweep, slot);
+export const runRecurringTaskGenerator = (slot?: Date) => runClaimed('recurrence', generate, slot);
+export const runCleanup = (slot?: Date) => runClaimed('upload-cleanup', async () => {
   const rows = await StoredObject.find({ status: 'cleanup', taskId: null }).limit(25);
   for (const row of rows) await retryCleanup(String(row._id));
-});
+}, slot);

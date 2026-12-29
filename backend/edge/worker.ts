@@ -118,8 +118,11 @@ export class WorkOS extends DurableObject<Bindings> {
   }
   async jobs(time:number) {
     await this.run(async () => {
-      const work: Array<() => Promise<unknown>> = [runDeadlineAndOverdueSweep,runCleanup];
-      if (new Date(time).getUTCMinutes() === 0) work.push(runRecurringTaskGenerator);
+      // Every tick can recover a missed hour. MongoDB skips successful windows.
+      const quarter = new Date(time - time % 900000);
+      const hour = new Date(time - time % 3600000);
+      const work = [() => runDeadlineAndOverdueSweep(quarter), () => runCleanup(quarter),
+        () => runRecurringTaskGenerator(hour)];
       let failed = false;
       for (const job of work) {
         try { await job(); } catch { failed = true; }

@@ -8,12 +8,14 @@ import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import { Miniflare, Response, convertV4MiniflareOptions } from 'miniflare';
 import { bundle } from './build.mjs';
+import { pilot } from './pilot.mjs';
 
 let mf, rs, db;
 const password = randomUUID();
 const {privateKey,publicKey} = generateKeyPairSync('rsa',{modulusLength:2048});
 const deviceToken = randomUUID(), bearer = randomUUID();
 let signed = false, sent = false;
+let grants = 0, rejected = 0;
 const objects = new Map();
 // Intercept all external fetches. The only real database is the loopback fixture.
 async function outboundService(req) {
@@ -24,9 +26,13 @@ async function outboundService(req) {
     const claims = JSON.parse(Buffer.from(b,'base64url').toString());
     signed = verify('RSA-SHA256',Buffer.from(h+'.'+b),publicKey,Buffer.from(s,'base64url'))
       && claims.aud === req.url && claims.scope.endsWith('/firebase.messaging');
-    return Response.json({access_token:bearer,expires_in:3600});
+    return Response.json({access_token:++grants === 1 ? 'stale-test-token' : bearer,expires_in:3600});
   }
   if (url.origin === 'https://fcm.googleapis.com') {
+    if (req.headers.get('Authorization') === 'Bearer stale-test-token') {
+      rejected++;
+      return Response.json({}, { status:401 });
+    }
     const {message} = await req.json();
     sent = req.headers.get('Authorization') === 'Bearer '+bearer && message.token===deviceToken &&
       message.data.type==='TASK_ASSIGNED' && message.android.ttl==='86400s' &&
@@ -189,20 +195,53 @@ test('Worker assignment, protected events, transactional review and single-sessi
   assert.ok(!events.some(e=>e.event==='task:submitted'));
   assert.ok(signed,'signed OAuth assertion');
   assert.ok(sent,'FCM v1 message');
+  assert.equal(rejected,1);
+  assert.equal(grants,2);
   assert.equal((await db.collection('device_tokens').findOne({token:deviceToken})).active,false);
   const close = wait(b,'close');
   assert.equal((await post('auth/logout',{},worker.accessToken)).status,200);
   assert.equal((await close).code,4001);
   assert.equal((await request('/api/v1/auth/me',{headers:{Authorization:'Bearer '+worker.accessToken}})).status,401);
 });
-test('scheduled dispatch runs hourly and quarter-hour jobs',async()=>{
+test('two independent pilot sessions rotate credentials and read the same task', async()=>{
+  const admin = await db.collection('users').findOne({role:'ADMIN'});
+  const worker = await db.collection('users').findOne({role:'WORKER'});
+  const project = await db.collection('projects').insertOne({projectId:'P2',name:'Pilot',ownerId:admin._id,
+    contributorIds:[worker._id]});
+  const task = await db.collection('tasks').insertOne({title:'Pilot',taskId:'PILOT-1',projectId:project.insertedId,
+    createdBy:admin._id,assigneeIds:[worker._id],status:'ASSIGNED'});
+  await pilot(request,socket,{ADMIN:{identifier:'ADMIN',password},WORKER:{identifier:'WORKER',password}},String(task.insertedId));
+});
+test('late device removal and logout cannot unregister a newer session',async()=>{
+  const first=await login('WORKER'), second=await login('WORKER');
+  const token=randomUUID();
+  for (const client of [first,second])
+    assert.equal((await post('notifications/device-tokens',{token},client.accessToken)).status,201);
+  const active=async()=> (await db.collection('device_tokens').findOne({token})).active;
+  const removed=await request('/api/v1/notifications/device-tokens',{method:'DELETE',
+    headers:{'Content-Type':'application/json',Authorization:'Bearer '+first.accessToken},
+    body:JSON.stringify({token})});
+  assert.equal(removed.status,200);
+  assert.equal(await active(),true);
+  assert.equal((await post('auth/logout',{deviceToken:token},first.accessToken)).status,200);
+  assert.equal(await active(),true);
+  assert.equal((await post('auth/logout',{},second.accessToken)).status,200);
+  assert.equal(await active(),false);
+});
+test('quarter-hour dispatch catches missed hours and skips successful windows',async()=>{
   const worker = await mf.getWorker();
   const trigger = minute=>worker.scheduled({scheduledTime:Date.UTC(2026,0,1,1,minute),cron:'*/15 * * * *'});
   await trigger(15);
   const jobs = db.collection('job_leases');
-  assert.equal(await jobs.countDocuments({lastSuccess:{$exists:true}}),2);
-  await trigger(0);
   assert.equal(await jobs.countDocuments({lastSuccess:{$exists:true}}),3);
+  const previous = await jobs.findOne({_id:'recurrence'});
+  await trigger(0);
+  assert.equal((await jobs.findOne({_id:'recurrence'})).owner,previous.owner);
+  await jobs.updateOne({_id:'recurrence'},{$unset:{lastSuccess:''},$set:{failures:1,until:new Date(0)}});
+  await trigger(30);
+  const recovered = await jobs.findOne({_id:'recurrence'});
+  assert.notEqual(recovered.owner,previous.owner);
+  assert.equal(recovered.failures,0);
 });
 test('credentialless and forged WebSocket authentication fail closed',async()=>{
   const {webSocket:ws} = await request('/realtime',{headers:{Upgrade:'websocket'}});
