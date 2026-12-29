@@ -66,3 +66,13 @@ Thumbs.db
 **/*firebase-adminsdk*.json
 **/*service-account*.json
 !.env.example
+.dev.vars*
+.wrangler/
+backend/edge/worker-configuration.d.ts
+*.aab
+*.apk
+*.apks
+*.idsig
+key.properties
+keystore.properties
+*service_account*.json

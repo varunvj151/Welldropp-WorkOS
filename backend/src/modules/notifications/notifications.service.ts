@@ -194,7 +194,7 @@ export async function dispatchNotification(input: DispatchNotificationInput): Pr
 
       if (invalidTokens.length) {
         await DeviceToken.updateMany(
-          { token: { $in: invalidTokens } },
+          { userId: input.userId, sid: { $in: sessions }, token: { $in: invalidTokens } },
           { $set: { active: false } }
         );
         logger.info('Deactivated invalid FCM tokens', { count: invalidTokens.length });

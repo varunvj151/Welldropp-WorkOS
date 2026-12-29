@@ -3,7 +3,7 @@ import dotenv from 'dotenv';
 import path from 'path';
 import { z } from 'zod';
 
-if (process.env.NODE_ENV !== 'test') dotenv.config({ path: path.resolve(process.cwd(), '.env') });
+if (process.env.NODE_ENV !== 'test' && !process.env.WORKOS_EDGE) dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -49,7 +49,7 @@ const envSchema = z.object({
   DEADLINE_REMINDER_HOURS: z.coerce.number().int().min(1).max(168).default(24),
 });
 
-const parsed = envSchema.safeParse(process.env);
+const parsed = envSchema.safeParse({ ...process.env, NODE_ENV: process.env.NODE_ENV });
 if (!parsed.success) {
   console.error('Invalid environment keys', Object.keys(parsed.error.flatten().fieldErrors));
   throw new Error('Environment validation failed');

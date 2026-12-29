@@ -1,0 +1,30 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "welldropp-workos-api",
+  "main": "dist/worker.mjs",
+  "no_bundle": true,
+  "compatibility_date": "2026-12-29",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "send_metrics": false,
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": false },
+    "traces": { "enabled": true, "head_sampling_rate": 0.01 }
+  },
+  "vars": {
+    "MONGODB_DB_NAME": "varunvj151_db_user",
+    "STORAGE_PROVIDER": "s3",
+    "ENABLE_SCHEDULER": "false",
+    "TRUST_PROXY_HOPS": "1",
+    "BCRYPT_ROUNDS": "12",
+    "CORS_ORIGINS": ""
+  },
+  "durable_objects": { "bindings": [
+    { "name": "WORKOS", "class_name": "WorkOS" },
+    { "name": "BUDGET", "class_name": "Budget" }
+  ] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["WorkOS", "Budget"] }],
+  "triggers": { "crons": ["*/15 * * * *"] }
+}

@@ -64,7 +64,10 @@ export async function readStoredFile(id: string, provider: Provider, expectedSiz
   const target = new URL(signed);
   if (target.protocol !== 'https:' || target.origin !== new URL(env.S3_ENDPOINT).origin)
     throw new Error('Unexpected storage origin');
-  const response = await fetch(target, { redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(30000) });
+  // Workers supports manual redirects. Reject all non-2xx responses below.
+  const options = { redirect: process.env.WORKOS_EDGE ? 'manual' : 'error',
+    credentials: 'omit', signal: AbortSignal.timeout(30000) } as const;
+  const response = await fetch(target, options);
   if (!response.ok || response.redirected || !response.body ||
       Number(response.headers.get('content-length')) !== expectedSize) {
     await response.body?.cancel();
