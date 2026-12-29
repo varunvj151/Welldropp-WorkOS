@@ -1,21 +1,23 @@
 # Migration verification · 29 December 2026
 
-**95 passed, zero failed in the final local suites. Production acceptance is BLOCKED.** All three suites were rerun after the startup and transport changes. The count is by test case. Checks within one test are not counted separately.
+**99 passed, zero failed in the final local suites. Production acceptance is BLOCKED.** All three suites were rerun after the startup and transport changes. The count is by test case. Checks within one test are not counted separately.
 
 | Check | Before editing | Migration branch |
 |---|---|---|
 | Backend and mobile TypeScript | Passed | Passed |
 | Backend production TypeScript build | Passed | Passed |
-| Backend Vitest | 50 passed | 55 passed |
-| Expo Jest | 26 passed | 30 passed |
-| Local Worker with Durable Objects | Absent | 10 passed |
-| Wrangler types, edge TypeScript, production bundling and deploy dry run | Absent | Passed. Bundle measured 3,978,642 bytes and 1,138,403 gzip bytes |
+| Backend Vitest | 50 passed | 56 passed |
+| Expo Jest | 26 passed | 31 passed |
+| Local Worker with Durable Objects | Absent | 12 passed |
+| Wrangler types, edge TypeScript, production bundling and deploy dry run | Absent | Passed. Bundle measured 3,979,061 bytes and 1,138,519 gzip bytes |
 | npm audit | Runtime dependencies reported zero known advisories | Backend including development tools and mobile runtime reported zero known advisories |
 | Android production build, signature and installation | Unavailable | BLOCKED by live backend and release signing requirements. ADB returned no devices |
 
-The rerun at the source changes in 88bcdb5 and 13f322e covers missing, excessive and wrong-database roles, Worker response headers and upload limits, and generated signing configuration. Signing checks exercised the plugin output only. The Firebase service account obtained a messaging token and a read-only Android app lookup returned HTTP 200 with matching identifiers. No push was sent. No hosted workflow or two-device test ran. Load measurements below are from the earlier migration run.
+The latest local run also tested two independent pilot accounts, signed-in task reads after token rotation, WSS reconnect, late device logout, OAuth recovery after 401, missed hourly work and skipped successful windows. The mobile suite covers queued refresh writes crossing account changes. The signing key passed a challenge and encrypted in-memory restore. No offline backup file was created.
 
-After reconnecting to varun, the Worker typecheck, dry run and all 10 Worker tests passed again with the dedicated storage settings. Read-only metadata showed one private bucket with no bucket-specific size or MIME restrictions, object RLS enabled and no object or bucket policies. No objects or pending multipart uploads were present. The direct Node S3 check used random synthetic bytes. A ten-second test link expired early with storage about 12 seconds ahead of the host. The verifier now uses the API lifetime of 60 seconds. The provider also omitted Content-Length, prompting a bounded streaming fix shared by the verifier and API.
+The earlier rerun at the source changes in 88bcdb5 and 13f322e covers missing, excessive and wrong-database roles, Worker response headers and upload limits, and generated signing configuration. Signing checks exercised the plugin output only. The Firebase service account obtained a messaging token and a read-only Android app lookup returned HTTP 200 with matching identifiers. No push was sent. No hosted workflow or two-device test ran. Load measurements below are from the earlier migration run.
+
+In the earlier storage run after reconnecting to varun, the Worker typecheck, dry run and all 10 Worker tests passed again with the dedicated storage settings. Read-only metadata showed one private bucket with no bucket-specific size or MIME restrictions, object RLS enabled and no object or bucket policies. No objects or pending multipart uploads were present. The direct Node S3 check used random synthetic bytes. A ten-second test link expired early with storage about 12 seconds ahead of the host. The verifier now uses the API lifetime of 60 seconds. The provider also omitted Content-Length, prompting a bounded streaming fix shared by the verifier and API.
 
 The live rerun passed. Upload succeeded. Anonymous S3 and public object requests returned 403 and 400. Signed GET returned 200 and exactly matched the test content. Reusing that URL after 63 seconds returned 400. DELETE followed by HEAD returned absence (404). A separate metadata query confirmed zero objects and zero unfinished multipart uploads. Only the direct storage path was tested live. Hosted ownership checks, interrupted transfers, quota exhaustion and recovery remain pending.
 
