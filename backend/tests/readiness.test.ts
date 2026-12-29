@@ -304,3 +304,33 @@ it('rejects out-of-scope author and annotation identities and unsafe link metada
     {summary:'Proof of work',evidenceLinks:['https://example.invalid/work']})).status).toBe(201);
   expect((await f.api(1,'/tasks?search=%5B')).status).toBe(200);
 });
+
+it('suspends project access, subscriptions and team announcements when a team is disabled', async () => {
+  const team = await f.post(0,'/teams',{code:'TEST',name:'Synthetic team',leadUserId:f.users[8].id});
+  expect(team.status).toBe(201);
+  const id = team.body.data.id;
+  const project = '/projects/' + f.project.id;
+  expect((await f.api(0,project,'patch').send({assignedTeamIds:[id]})).status).toBe(200);
+  expect((await f.api(8,project)).status).toBe(200);
+  const client = f.socket(f.tokens[8]);
+  const ready = once(client,'connect'); client.connect(); await ready;
+  expect((await client.timeout(2000).emitWithAck('subscribe:team',id)).ok).toBe(true);
+  expect((await f.api(0,'/teams/'+id,'patch').send({active:false})).status).toBe(200);
+  expect([403,404]).toContain((await f.api(8,project)).status);
+  expect((await client.timeout(2000).emitWithAck('subscribe:team',id)).ok).toBe(false);
+  const bulletin = {title:'Disabled team',body:'Internal notice',audience:'TEAMS',targetTeamIds:[id]};
+  expect((await f.post(0,'/announcements',bulletin)).status).toBe(201);
+  expect(await Notification.countDocuments({userId:f.users[8].id,type:'ANNOUNCEMENT'})).toBe(0);
+  client.close();
+});
+
+it('blocks self-review and changed payloads under an existing retry key', async () => {
+  const task = await f.task();
+  const path = '/tasks/' + task.id + '/submit';
+  const idempotencyKey = randomUUID();
+  expect((await f.post(0,path,{summary:'Admin submitted',idempotencyKey})).status).toBe(201);
+  expect((await f.post(0,path,{summary:'Different payload',idempotencyKey})).status).toBe(409);
+  expect((await review(task.id)).status).toBe(403);
+  expect(await TaskSubmission.countDocuments({taskId:task._id,status:'PENDING_REVIEW'})).toBe(1);
+  expect(await ScoreLedger.countDocuments({taskId:task._id})).toBe(0);
+});

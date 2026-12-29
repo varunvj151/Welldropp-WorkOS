@@ -3,6 +3,7 @@ import { NextFunction, Request, Response } from 'express';
 import { Project } from '../models/Project';
 import { ProjectMembership } from '../models/ProjectMembership';
 import { Task } from '../models/Task';
+import { Team } from '../models/Team';
 import { TeamMembership } from '../models/TeamMembership';
 import { Role } from '../utils/crypto';
 import { isValidObjectId } from '../utils/pagination';
@@ -26,7 +27,10 @@ export async function getUserTeamIds(userId: string): Promise<string[]> {
   const memberships = await TeamMembership.find({ userId, active: true })
     .select('teamId')
     .lean();
-  return memberships.map((m) => String(m.teamId));
+  if (!memberships.length) return [];
+  // A disabled team may retain memberships for later reactivation.
+  const teams = await Team.find({ active: true, _id: { $in: memberships.map(m => m.teamId) } }).select('_id').lean();
+  return teams.map(team => String(team._id));
 }
 
 export async function getUserProjectIds(userId: string): Promise<string[]> {

@@ -5,6 +5,7 @@ import { getUserTeamIds, requireAdmin } from '../../middleware/authorize';
 import { asyncHandler } from '../../middleware/errorHandler';
 import { validate } from '../../middleware/validate';
 import { Announcement } from '../../models/Announcement';
+import { Team } from '../../models/Team';
 import { TeamMembership } from '../../models/TeamMembership';
 import { User } from '../../models/User';
 import { emitToUser } from '../../realtime/socket';
@@ -66,8 +67,9 @@ router.post(
       const users = await User.find({ status: 'ACTIVE' }).select('_id').lean();
       recipientIds = users.map((u) => String(u._id));
     } else if (announcement.audience === 'TEAMS' && announcement.targetTeamIds.length) {
+      const teams = await Team.find({ active: true, _id: { $in: announcement.targetTeamIds } }).select('_id').lean();
       const members = await TeamMembership.find({
-        teamId: { $in: announcement.targetTeamIds },
+        teamId: { $in: teams.map(team => team._id) },
         active: true,
       })
         .select('userId')
