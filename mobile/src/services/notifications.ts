@@ -1,3 +1,4 @@
+import { session } from './session';
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
@@ -83,7 +84,8 @@ export async function configureAndroidChannels(): Promise<void> {
  * device push token (requires google-services.json for real FCM), and registers
  * it securely on the WellDropp WorkOS backend.
  */
-export async function registerForPushNotificationsAsync(): Promise<string | null> {
+export async function registerForPushNotificationsAsync(updatedToken?: string): Promise<string | null> {
+  const owner = session();
   if (Platform.OS === 'web') return null;
   try {
     await configureAndroidChannels();
@@ -107,7 +109,7 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
     let tokenType: 'fcm' | 'expo' = 'fcm';
 
     try {
-      const deviceToken = await Notifications.getDevicePushTokenAsync();
+      const deviceToken = updatedToken ? { data: updatedToken } : await Notifications.getDevicePushTokenAsync();
       if (deviceToken?.data && typeof deviceToken.data === 'string') {
         token = deviceToken.data;
         tokenType = 'fcm';
@@ -118,7 +120,7 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
     }
 
     if (token) {
-      await saveStoredPushToken(token);
+      if (!owner.userId || session() !== owner) return null;
       await apiRequest('/notifications/device-tokens', {
         method: 'POST',
         body: {
@@ -128,7 +130,8 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
           deviceName: Device.modelName || 'Android Device',
           appVersion: Constants.expoConfig?.version || '1.0.0',
         },
-      }).catch(() => {});
+      });
+      if (owner === session()) await saveStoredPushToken(token);
     }
 
     return token;
@@ -142,10 +145,10 @@ export function resolveNotificationRoute(
   role: 'ADMIN' | 'WORKER'
 ): string | null {
   if (!data) return null;
-  if (data.taskId && typeof data.taskId === 'string') {
+  if (data.taskId && typeof data.taskId === 'string' && /^[a-f0-9]{24}$/.test(data.taskId)) {
     return `/task/${data.taskId}`;
   }
-  if (data.projectId && typeof data.projectId === 'string') {
+  if (data.projectId && typeof data.projectId === 'string' && /^[a-f0-9]{24}$/.test(data.projectId)) {
     return `/project/${data.projectId}`;
   }
   if (data.screen === 'announcements') {

@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { getAccessToken } from './authStorage';
-import { SOCKET_BASE_URL } from './api';
+import { session } from './session';
+import { SOCKET_BASE_URL, refreshAccessToken } from './api';
 
 type SocketHandler = (payload: any) => void;
 
@@ -51,6 +52,7 @@ export function useSocketEvents(events: string[], handler: SocketHandler): void 
   useEffect(() => {
     const stable: SocketHandler = (payload) => handlerRef.current(payload);
     const list = eventsKey.split('|').filter(Boolean);
+    list.push('sync:required');
     const unsubs = list.map((ev) => subscribeSocketEvent(ev, stable));
     return () => {
       unsubs.forEach((fn) => fn());
@@ -59,8 +61,9 @@ export function useSocketEvents(events: string[], handler: SocketHandler): void 
 }
 
 export async function connectSocket(): Promise<Socket | null> {
+  const captured = session();
   const token = await getAccessToken();
-  if (!token) return null;
+  if (!token || captured !== session()) return null;
 
   if (socket && socket.connected) {
     attachAllRegistered(socket);
@@ -69,7 +72,7 @@ export async function connectSocket(): Promise<Socket | null> {
 
   socket?.disconnect();
   socket = io(SOCKET_BASE_URL, {
-    auth: { token },
+    auth: done => { void getAccessToken().then(current => done({ token: captured === session() ? current : null })); },
     transports: ['websocket', 'polling'],
     reconnection: true,
     reconnectionAttempts: Infinity,
@@ -77,9 +80,32 @@ export async function connectSocket(): Promise<Socket | null> {
     reconnectionDelayMax: 8000,
   });
 
-  attachAllRegistered(socket);
-  socket.on('connect', () => {
-    if (socket) attachAllRegistered(socket);
+  const client = socket;
+  let recovering = false;
+  const recover = async () => {
+    if (recovering || client !== socket || captured !== session()) return;
+    recovering = true;
+    try {
+      const fresh = await refreshAccessToken();
+      if (fresh && client === socket && captured === session()) client.connect();
+    } catch {
+      setTimeout(() => void recover(), 8000);
+    } finally { recovering = false; }
+  };
+  attachAllRegistered(client);
+  let connectedOnce = false;
+  client.on('connect', () => {
+    attachAllRegistered(client);
+    if (connectedOnce) {
+      for (const fn of listenerRegistry.get('sync:required') || []) fn({});
+    }
+    connectedOnce = true;
+  });
+  client.on('connect_error', err => {
+    if (['INVALID_TOKEN', 'SESSION_INVALID'].includes(err.message)) void recover();
+  });
+  client.on('disconnect', reason => {
+    if (reason === 'io server disconnect') void recover();
   });
 
   return socket;

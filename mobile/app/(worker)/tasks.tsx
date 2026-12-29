@@ -1,3 +1,4 @@
+import { session } from '../../src/services/session';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -60,7 +61,8 @@ export default function WorkerTasksScreen() {
       if (isPull) setRefreshing(true);
       else setLoading(true);
       setError('');
-      try {
+      const owner = session();
+        try {
         const f = FILTERS.find((x) => x.key === activeFilter);
         const query = new URLSearchParams({ limit: '100' });
         if (f?.status) query.set('status', f.status);
@@ -68,10 +70,10 @@ export default function WorkerTasksScreen() {
         const res = await apiRequest<{ items: TaskItem[] }>(`/tasks?${query.toString()}`);
         setTasks(res.items || []);
         if (activeFilter === 'ALL' && !search.trim()) {
-          await cacheData('worker_tasks', res.items || []);
+          await cacheData('worker_tasks', res.items || [], owner);
         }
       } catch (err) {
-        const cached = await getCachedData<TaskItem[]>('worker_tasks');
+        const cached = await getCachedData<TaskItem[]>('worker_tasks', owner);
         if (cached) setTasks(cached.data);
         else setError(err instanceof Error ? err.message : 'Unable to load tasks');
       } finally {

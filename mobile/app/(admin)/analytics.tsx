@@ -1,3 +1,4 @@
+import { session, assertCurrent } from '../../src/services/session';
 import { File, Paths } from 'expo-file-system';
 import { router } from 'expo-router';
 import * as Sharing from 'expo-sharing';
@@ -44,6 +45,7 @@ export default function AdminAnalyticsScreen() {
   }, [load]);
 
   const exportCsv = async (type: 'points' | 'tasks' | 'projects') => {
+    const owner = session();
     try {
       const csv = await apiRequest<string>(`/reports/export/${type}`, { rawText: true });
       const filename = `welldropp-${type}-report.csv`;
@@ -60,10 +62,15 @@ export default function AdminAnalyticsScreen() {
         showSuccess(`Downloaded ${filename}`);
         return;
       }
-      const file = new File(Paths.cache, filename);
-      file.write(csv);
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(file.uri, { mimeType: 'text/csv', dialogTitle: `Export ${type} CSV` });
+      const file = new File(Paths.cache, String(Date.now()) + '-' + filename);
+      try {
+        file.write(csv);
+        if (await Sharing.isAvailableAsync()) {
+          assertCurrent(owner);
+          await Sharing.shareAsync(file.uri, { mimeType: 'text/csv', dialogTitle: `Export ${type} CSV` });
+        }
+      } finally {
+        if (file.exists) file.delete();
       }
       showSuccess(`Exported ${type} report`);
     } catch (err) {

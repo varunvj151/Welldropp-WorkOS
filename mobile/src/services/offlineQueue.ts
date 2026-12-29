@@ -1,10 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { apiRequest } from './api';
+import { API_BASE_URL, apiRequest, ApiError } from './api';
+import { session, assertCurrent } from './session';
 
-const CACHE_PREFIX = '@welldropp/cache/';
-const QUEUE_KEY = '@welldropp/offline_queue_v1';
-
+type Owner = ReturnType<typeof session>;
 export interface QueuedMutation {
+  owner: string;
   id: string;
   endpoint: string;
   method: 'POST' | 'PATCH';
@@ -16,84 +16,78 @@ export interface QueuedMutation {
   lastError?: string;
 }
 
-export async function cacheData<T>(key: string, data: T): Promise<void> {
-  await AsyncStorage.setItem(`${CACHE_PREFIX}${key}`, JSON.stringify({ ts: Date.now(), data })).catch(() => {});
+function namespace(owner: Owner) {
+  assertCurrent(owner);
+  if (!owner.userId) throw new Error('Sign in before accessing offline work');
+  return '@welldropp/v2/' + encodeURIComponent(API_BASE_URL) + '/' + owner.userId + '/';
 }
 
-export async function getCachedData<T>(key: string): Promise<{ ts: number; data: T } | null> {
-  const raw = await AsyncStorage.getItem(`${CACHE_PREFIX}${key}`).catch(() => null);
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as { ts: number; data: T };
-  } catch {
-    return null;
-  }
+// Do not import unowned v1 records into the first account that signs in.
+export async function cacheData<T>(key: string, data: T, owner = session()) {
+  await AsyncStorage.setItem(namespace(owner) + key, JSON.stringify({ ts: Date.now(), data }));
 }
 
-export async function getOfflineQueue(): Promise<QueuedMutation[]> {
-  const raw = await AsyncStorage.getItem(QUEUE_KEY).catch(() => null);
-  if (!raw) return [];
-  try {
-    return JSON.parse(raw) as QueuedMutation[];
-  } catch {
-    return [];
-  }
+export async function getCachedData<T>(key: string, owner = session()): Promise<{ ts: number; data: T } | null> {
+  if (!owner.userId) return null;
+  const raw = await AsyncStorage.getItem(namespace(owner) + key);
+  assertCurrent(owner);
+  return raw ? JSON.parse(raw) : null;
 }
 
-export async function enqueueMutation(
-  item: Omit<QueuedMutation, 'id' | 'idempotencyKey' | 'createdAt' | 'retries'>
-): Promise<QueuedMutation> {
-  const queue = await getOfflineQueue();
-  const idempotencyKey = `offline_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-  const entry: QueuedMutation = {
-    id: idempotencyKey,
-    idempotencyKey,
-    ...item,
-    body: { ...item.body, idempotencyKey },
-    createdAt: new Date().toISOString(),
-    retries: 0,
-  };
-  queue.push(entry);
-  await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
-  return entry;
+export async function getOfflineQueue(owner = session()): Promise<QueuedMutation[]> {
+  if (!owner.userId) return [];
+  const raw = await AsyncStorage.getItem(namespace(owner) + 'pending');
+  assertCurrent(owner);
+  const rows: QueuedMutation[] = raw ? JSON.parse(raw) : [];
+  if (!Array.isArray(rows) || rows.some(row => row.owner !== owner.userId ||
+      !/^\/tasks\/[a-f0-9]{24}\/submit$/.test(row.endpoint) || row.method !== 'POST' ||
+      !row.idempotencyKey || row.idempotencyKey !== row.body.idempotencyKey))
+    throw new Error('Offline queue needs owner review');
+  return rows;
 }
 
-/**
- * Replays queued offline mutations sequentially using idempotency keys to
- * prevent duplicate submissions. Surfaces conflicts safely instead of silently overwriting.
- */
-export async function flushOfflineQueue(): Promise<{
-  synced: number;
-  failed: number;
-  remaining: QueuedMutation[];
-}> {
-  const queue = await getOfflineQueue();
-  if (!queue.length) return { synced: 0, failed: 0, remaining: [] };
+let writes = Promise.resolve();
+function serialize<T>(operation: () => Promise<T>) {
+  const result = writes.then(operation);
+  writes = result.then(() => {}, () => {});
+  return result;
+}
 
-  let synced = 0;
-  let failed = 0;
-  const remaining: QueuedMutation[] = [];
+export function enqueueMutation(item: Pick<QueuedMutation, 'endpoint' | 'method' | 'body' | 'description' | 'idempotencyKey'>) {
+  const owner = session();
+  return serialize(async () => {
+    const rows = await getOfflineQueue(owner);
+    const existing = rows.find(r => r.id === item.idempotencyKey);
+    if (existing) return existing;
+    const row = {
+      ...item, id: item.idempotencyKey, owner: owner.userId,
+      body: { ...item.body, idempotencyKey: item.idempotencyKey }, createdAt: new Date().toISOString(), retries: 0,
+    };
+    await AsyncStorage.setItem(namespace(owner) + 'pending', JSON.stringify([...rows, row]));
+    return row;
+  });
+}
 
-  for (const item of queue) {
-    try {
-      await apiRequest(item.endpoint, {
-        method: item.method,
-        body: item.body,
-      });
-      synced += 1;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Sync failed';
-      if (item.retries >= 4) {
-        failed += 1;
-        // Drop permanent 4xx conflict after retries only if user explicitly clears; retain with error
-        remaining.push({ ...item, retries: item.retries + 1, lastError: msg });
-      } else {
-        failed += 1;
-        remaining.push({ ...item, retries: item.retries + 1, lastError: msg });
+export function flushOfflineQueue() {
+  const owner = session();
+  return serialize(async () => {
+    const remaining = await getOfflineQueue(owner);
+    let synced = 0;
+    for (const item of [...remaining]) {
+      assertCurrent(owner);
+      try {
+        await apiRequest(item.endpoint, { method: item.method, body: item.body });
+        remaining.shift();
+        synced++;
+      } catch (err) {
+        item.retries++;
+        item.lastError = err instanceof ApiError ? err.code : 'NETWORK';
+        await AsyncStorage.setItem(namespace(owner) + 'pending', JSON.stringify(remaining));
+        break;
       }
+      // Checkpoint each server acknowledgement. A crash before this write reuses the same key.
+      await AsyncStorage.setItem(namespace(owner) + 'pending', JSON.stringify(remaining));
     }
-  }
-
-  await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(remaining));
-  return { synced, failed, remaining };
+    return { synced, failed: remaining.length, remaining };
+  });
 }

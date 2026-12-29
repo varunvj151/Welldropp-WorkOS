@@ -27,6 +27,8 @@ const NotificationNavigationBridge: React.FC = () => {
           | Record<string, unknown>
           | undefined;
         if (data) {
+          void Notifications.clearLastNotificationResponseAsync().catch(() => {});
+          if (data.recipientId && data.recipientId !== user.id) return;
           const route = resolveNotificationRoute(data, user.role);
           if (route) router.push(route as never);
         }
@@ -38,6 +40,7 @@ const NotificationNavigationBridge: React.FC = () => {
       const data = response.notification.request.content.data as
         | Record<string, unknown>
         | undefined;
+      if (data?.recipientId && data.recipientId !== user.id) return;
       const route = resolveNotificationRoute(data, user.role);
       if (route) router.push(route as never);
     });
@@ -79,13 +82,13 @@ export default function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
         <ThemeProvider>
-          <NetworkProvider>
-            <ToastProvider>
-              <AuthProvider>
+          <ToastProvider>
+            <AuthProvider>
+              <NetworkProvider>
                 <RootNavigator />
-              </AuthProvider>
-            </ToastProvider>
-          </NetworkProvider>
+              </NetworkProvider>
+            </AuthProvider>
+          </ToastProvider>
         </ThemeProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

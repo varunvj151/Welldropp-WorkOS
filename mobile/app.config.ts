@@ -5,6 +5,14 @@ import path from 'path';
 const googleServicesPath = path.resolve(__dirname, 'google-services.json');
 const hasGoogleServices = fs.existsSync(googleServicesPath);
 
+const release = process.env.NODE_ENV === 'production' || process.env.EAS_BUILD_PROFILE === 'production';
+if (release) {
+  require('./endpoints').validateEndpoints(process.env.EXPO_PUBLIC_API_URL, process.env.EXPO_PUBLIC_SOCKET_URL);
+  if (!hasGoogleServices || !JSON.parse(fs.readFileSync(googleServicesPath, 'utf8')).client?.some(
+    (c: any) => c.client_info?.android_client_info?.package_name === 'com.welldropp.workos'
+  )) throw new Error('Matching Firebase Android configuration required');
+}
+
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: 'WellDropp WorkOS',
@@ -17,6 +25,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   android: {
     package: 'com.welldropp.workos',
     versionCode: 1,
+    allowBackup: false,
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
       backgroundColor: '#1B264F',
@@ -38,6 +47,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   plugins: [
     'expo-router',
+    './plugins/secureAndroid',
     'expo-secure-store',
     [
       'expo-notifications',

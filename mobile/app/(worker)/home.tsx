@@ -1,3 +1,4 @@
+import { session } from '../../src/services/session';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
@@ -71,12 +72,13 @@ export default function WorkerHomeScreen() {
     if (isPull) setRefreshing(true);
     else setLoading(true);
     setError('');
-    try {
+    const owner = session();
+        try {
       const res = await apiRequest<WorkerDashboardData>('/reports/worker-dashboard');
       setData(res);
-      await cacheData('worker_dashboard', res);
+      await cacheData('worker_dashboard', res, owner);
     } catch (err) {
-      const cached = await getCachedData<WorkerDashboardData>('worker_dashboard');
+      const cached = await getCachedData<WorkerDashboardData>('worker_dashboard', owner);
       if (cached) setData(cached.data);
       else setError(err instanceof Error ? err.message : 'Unable to load dashboard');
     } finally {

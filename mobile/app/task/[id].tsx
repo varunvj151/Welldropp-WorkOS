@@ -4,7 +4,7 @@ import { File, Paths } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import * as Sharing from 'expo-sharing';
 import { router, useLocalSearchParams } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -30,10 +30,11 @@ import {
   ProgressBar,
   SectionHeader,
 } from '../../src/components/ui/CoreUI';
-import { API_BASE_URL, apiRequest } from '../../src/services/api';
-import { getAccessToken } from '../../src/services/authStorage';
+import { downloadAttachment, apiRequest } from '../../src/services/api';
+
 import { enqueueMutation } from '../../src/services/offlineQueue';
 import { useSocketEvents } from '../../src/services/socket';
+import { assertCurrent, session } from '../../src/services/session';
 import { useAuth } from '../../src/store/AuthContext';
 import { useNetwork } from '../../src/store/NetworkContext';
 import { useToast } from '../../src/store/ToastContext';
@@ -75,6 +76,7 @@ export default function TaskDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { palette } = useTheme();
   const { user } = useAuth();
+  const viewer = session();
   const { isConnected, refreshQueueCount } = useNetwork();
   const { showSuccess, showError, showToast } = useToast();
   const isAdmin = user?.role === 'ADMIN';
@@ -250,13 +252,16 @@ export default function TaskDetailScreen() {
       if (webFile) {
         form.append('file', webFile, name);
       } else {
-        const resp = await fetch(uri);
+        if (!/^(blob|data):/.test(uri)) throw new Error('Select a local file');
+        const resp = await fetch(uri, { redirect: 'error', credentials: 'omit' });
         const blob = await resp.blob();
         form.append('file', blob, name);
       }
     } else {
-      form.append('file', { uri, name, type: mimeType } as unknown as Blob);
+      if (!/^(file|content):/.test(uri)) throw new Error('Select a local file');
+      form.append('file', new File(uri), name);
     }
+    assertCurrent(viewer);
     const stored = await apiRequest<{ url: string; originalName: string; mimeType: string; sizeBytes: number }>(
       '/files/upload',
       { method: 'POST', body: form }
@@ -327,45 +332,38 @@ export default function TaskDetailScreen() {
 
   const openAttachment = async (att: { name: string; url: string }) => {
     if (!att.url) return;
-    let targetUrl = att.url;
-    const apiOrigin = API_BASE_URL.replace(/\/api\/v1\/?$/, '');
-    if (targetUrl.includes('/api/v1/files/download/')) {
-      const idx = targetUrl.indexOf('/api/v1/files/download/');
-      targetUrl = `${apiOrigin}${targetUrl.slice(idx)}`;
-    }
     try {
-      const token = await getAccessToken();
-      if (Platform.OS === 'web' && typeof window !== 'undefined') {
-        const resp = await fetch(targetUrl, {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-        });
-        if (!resp.ok) {
-          showError('Unable to open file', `Server returned ${resp.status}`);
-          return;
-        }
-        const blob = await resp.blob();
-        const blobUrl = URL.createObjectURL(blob);
-        window.open(blobUrl, '_blank', 'noopener,noreferrer');
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+      const bytes = await downloadAttachment(att.url);
+      const name = att.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 180);
+      if (Platform.OS === 'web') {
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = name;
+        anchor.click();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
         return;
       }
-      // Native Android / iOS: authenticated download to cache + open with system viewer
-      const safeName = (att.name || `file-${Date.now()}`).replace(/[^a-zA-Z0-9._-]/g, '_');
-      const localFile = new File(Paths.cache, safeName);
-      const downloaded = await File.downloadFileAsync(targetUrl, localFile, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        idempotent: true,
-      });
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(downloaded.uri, { dialogTitle: att.name });
-      } else {
-        await Linking.openURL(downloaded.uri);
+      const downloaded = new File(Paths.cache, 'workos-' + Date.now() + '-' + name);
+      downloaded.create();
+      try {
+        downloaded.write(new Uint8Array(bytes));
+        const canShare = await Sharing.isAvailableAsync();
+        assertCurrent(viewer);
+        if (canShare) {
+          await Sharing.shareAsync(downloaded.uri, { dialogTitle: att.name });
+        } else {
+          await Linking.openURL(downloaded.uri);
+        }
+      } finally {
+        if (downloaded.exists) downloaded.delete();
       }
     } catch (err) {
       showError('Unable to open file', err instanceof Error ? err.message : 'Try again');
     }
   };
 
+  const submissionAttempt = useRef({ payload: '', key: '' });
   const submitWork = async () => {
     if (!detail || submissionSummary.trim().length < 5) {
       showError('Summary required', 'Describe your completed work (at least 5 characters).');
@@ -377,8 +375,12 @@ export default function TaskDetailScreen() {
       attachments: uploadedFiles,
     };
 
+    const serialized = JSON.stringify([detail.task.id, payload]);
+    if (submissionAttempt.current.payload !== serialized)
+      submissionAttempt.current = { payload: serialized, key: 'sub_' + Date.now() + '_' + detail.task.id };
     if (!isConnected) {
       await enqueueMutation({
+        idempotencyKey: submissionAttempt.current.key,
         endpoint: `/tasks/${detail.task.id}/submit`,
         method: 'POST',
         body: payload,
@@ -399,11 +401,12 @@ export default function TaskDetailScreen() {
     try {
       await apiRequest(`/tasks/${detail.task.id}/submit`, {
         method: 'POST',
-        body: { ...payload, idempotencyKey: `sub_${Date.now()}_${detail.task.id}` },
+        body: { ...payload, idempotencyKey: submissionAttempt.current.key },
       });
       setSubmitModal(false);
       setSubmissionSummary('');
       setEvidenceLink('');
+      submissionAttempt.current = { payload: '', key: '' };
       setUploadedFiles([]);
       showSuccess('Submitted for Review', 'An administrator will review your work shortly.');
       await load(true);
@@ -456,6 +459,7 @@ export default function TaskDetailScreen() {
       const res = await apiRequest<{ earnedPoints: number }>(`/tasks/${detail.task.id}/review`, {
         method: 'POST',
         body: {
+          submissionId: detail.submissions.find(s => s.status === 'PENDING_REVIEW')?.id,
           decision: reviewDecision,
           qualityRating: reviewDecision === 'APPROVE' ? qualityRating : 'NOT_ACCEPTED',
           reviewNotes: reviewNotes.trim(),

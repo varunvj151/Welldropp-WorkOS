@@ -52,7 +52,7 @@ export async function getRefreshToken(): Promise<string | null> {
 }
 
 export async function clearTokens(): Promise<void> {
-  await Promise.all([deleteItem(ACCESS_KEY), deleteItem(REFRESH_KEY)]);
+  await Promise.all([deleteItem(ACCESS_KEY), deleteItem(REFRESH_KEY), deleteItem(DEVICE_TOKEN_KEY)]);
 }
 
 export async function saveStoredPushToken(token: string): Promise<void> {
