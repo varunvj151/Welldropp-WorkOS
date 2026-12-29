@@ -2,7 +2,7 @@ import http from 'http';
 import { createApp } from './app';
 import { connectDatabase, disconnectDatabase } from './config/database';
 import { env } from './config/env';
-import { initFirebaseAdmin } from './config/firebase';
+import { initFirebaseAdmin, isFirebaseReady } from './config/firebase';
 import { logger } from './config/logger';
 import { startScheduler, stopScheduler } from './jobs/scheduler';
 import './models';
@@ -10,7 +10,11 @@ import { initSocketServer } from './realtime/socket';
 
 async function bootstrap() {
   initFirebaseAdmin();
-
+  if (env.NODE_ENV === 'production') {
+    if (!isFirebaseReady()) throw Error('Firebase configuration required');
+    // Keep both HTTP and Socket.IO closed until the network and role checks finish.
+    await connectDatabase();
+  }
 
   const app = createApp();
   const server = http.createServer(app);
@@ -36,6 +40,10 @@ async function bootstrap() {
 
   process.on('SIGINT', () => void shutdown('SIGINT'));
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  if (env.NODE_ENV === 'production') {
+    startScheduler();
+    return;
+  }
   for (let attempt = 1; !stopping; attempt++) {
     try {
       await connectDatabase();
@@ -48,7 +56,7 @@ async function bootstrap() {
   }
 }
 
-bootstrap().catch((err) => {
-  logger.error('Fatal startup error', { error: err instanceof Error ? err.message : String(err) });
+bootstrap().catch(() => {
+  logger.error('Fatal startup error');
   process.exit(1);
 });

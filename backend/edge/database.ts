@@ -1,7 +1,7 @@
 import mongoose, { ClientSession, Connection } from 'mongoose';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { env } from '../src/config/env';
-import { requireApplicationRole } from '../src/config/runtimeAccess';
+import { requireApplicationRole, requireRestrictedNetwork } from '../src/config/runtimeAccess';
 import type { Event } from './events';
 
 export const scope = new AsyncLocalStorage<{ db: Connection; publish: (e: Event) => void }>();
@@ -22,8 +22,7 @@ export class Pool {
     const test = process.env.NODE_ENV === 'test';
     if (test && (!/^mongodb:\/\/127\.0\.0\.1:\d+\//.test(env.MONGODB_URI) ||
         env.MONGODB_DB_NAME !== 'edge_runtime_test')) throw Error('Loopback fixture required');
-    if (!test && process.env.ATLAS_NETWORK_VERIFIED !== 'restricted-egress-v1')
-      throw Error('Atlas network approval missing');
+    if (!test) requireRestrictedNetwork(process.env.ATLAS_NETWORK_VERIFIED);
     const db = mongoose.createConnection();
     try {
       await db.openUri(env.MONGODB_URI, {

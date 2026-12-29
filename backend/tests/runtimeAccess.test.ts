@@ -1,5 +1,12 @@
 import { expect, it } from 'vitest';
-import { requireApplicationRole } from '../src/config/runtimeAccess';
+import { requireApplicationRole, requireRestrictedNetwork } from '../src/config/runtimeAccess';
+
+it('requires the restricted egress check before production database access', () => {
+  for (const value of [undefined, '', 'true', '0.0.0.0/0']) {
+    expect(() => requireRestrictedNetwork(value)).toThrow();
+  }
+  expect(() => requireRestrictedNetwork('restricted-egress-v1')).not.toThrow();
+});
 
 it('accepts only a scoped application role, including when several roles are returned', () => {
   const scoped = { role: 'readWrite', db: 'varunvj151_db_user' };

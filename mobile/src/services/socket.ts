@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { WorkerSocket } from './workerSocket';
-import { workerOrigin } from '../../endpoints';
+import { fixedOrigin, workerOrigin } from '../../endpoints';
 import { getAccessToken } from './authStorage';
 import { session } from './session';
 import { SOCKET_BASE_URL, refreshAccessToken } from './api';
@@ -81,7 +81,7 @@ export async function connectSocket(): Promise<Transport | null> {
     attachAllRegistered(socket);
     return socket;
   }
-  if (!__DEV__) throw Error('Unverified realtime transport');
+  if (!__DEV__ && (!fixedOrigin || SOCKET_BASE_URL !== fixedOrigin)) throw Error('Unverified realtime transport');
   socket = io(SOCKET_BASE_URL, {
     auth: done => { void getAccessToken().then(current => done({ token: captured === session() ? current : null })); },
     transports: ['websocket', 'polling'],

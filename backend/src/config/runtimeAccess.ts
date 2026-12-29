@@ -1,3 +1,7 @@
+export function requireRestrictedNetwork(verification: string | undefined) {
+  if (verification !== 'restricted-egress-v1') throw Error('Atlas network approval missing');
+}
+
 // Verify the authenticated session before any business operation or job.
 export function requireApplicationRole(result: {
   authInfo?: { authenticatedUserRoles?: {role: string; db: string}[] };

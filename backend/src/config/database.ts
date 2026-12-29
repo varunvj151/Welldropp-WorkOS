@@ -2,7 +2,7 @@ import dns from 'dns';
 import mongoose, { ClientSession } from 'mongoose';
 import { env } from './env';
 import { logger } from './logger';
-import { requireApplicationRole } from './runtimeAccess';
+import { requireApplicationRole, requireRestrictedNetwork } from './runtimeAccess';
 
 let supportsTransactions: boolean | null = null;
 
@@ -27,6 +27,7 @@ function ensureSrvDnsResolver(uri: string): void {
 export async function connectDatabase(uri: string = env.MONGODB_URI, dbName: string = env.MONGODB_DB_NAME): Promise<typeof mongoose> {
   if (env.NODE_ENV === 'test' && (!/^mongodb:\/\/127\.0\.0\.1:/.test(uri) || !dbName.endsWith('_test')))
     throw new Error('Tests require an isolated local replica set');
+  if (env.NODE_ENV === 'production') requireRestrictedNetwork(process.env.ATLAS_NETWORK_VERIFIED);
   ensureSrvDnsResolver(uri);
   mongoose.set('strictQuery', true);
   const conn = await mongoose.connect(uri, {

@@ -1,8 +1,12 @@
 // Intended account and Worker only. This constant does not configure a live URL.
 const workerOrigin = 'https://welldropp-workos-api.varunvj151.workers.dev';
+// Pin only after ownership, TLS and hosted acceptance. Never select via user input.
+const fixedOrigin = '';
+const releaseOrigin = fixedOrigin || workerOrigin;
 function validateEndpoints(api, socket) {
-  if (socket !== workerOrigin || api !== workerOrigin + '/api/v1') {
-    throw new Error('Release requires matching WorkOS Worker endpoints');
+  if (!/^https:\/\/(?:[a-z0-9-]+\.)+[a-z]{2,}$/.test(releaseOrigin) ||
+      socket !== releaseOrigin || api !== releaseOrigin + '/api/v1') {
+    throw new Error('Release requires matching WorkOS endpoints');
   }
 }
-module.exports = { validateEndpoints, workerOrigin };
+module.exports = { validateEndpoints, workerOrigin, fixedOrigin, releaseOrigin };
