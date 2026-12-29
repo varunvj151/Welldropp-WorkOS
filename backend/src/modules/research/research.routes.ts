@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { authenticate, requirePasswordChanged } from '../../middleware/auth';
-import { getUserProjectIds, requireAdmin } from '../../middleware/authorize';
+import { projectScope, requireAdmin, requireProjectParticipants } from '../../middleware/authorize';
 import { AppError, asyncHandler } from '../../middleware/errorHandler';
 import { validate } from '../../middleware/validate';
 import { ResearchExperiment } from '../../models/ResearchExperiment';
@@ -22,21 +22,14 @@ const experimentSchema = z.object({
   documentationUrl: z.string().max(1000).optional().default(''),
   status: z.enum(['DRAFT', 'ACTIVE', 'REVIEW', 'CONCLUDED', 'ARCHIVED']).optional().default('DRAFT'),
   metrics: z.record(z.string(), z.union([z.number(), z.string()])).optional().default({}),
-  authorIds: z.array(z.string()).optional().default([]),
+  authorIds: z.array(z.string()).max(50).optional().default([]),
   tags: z.array(z.string()).optional().default([]),
 });
 
 router.get(
   '/',
   asyncHandler(async (req, res) => {
-    const filter: Record<string, unknown> = {};
-    if (req.user!.role !== 'ADMIN') {
-      const allowedProjects = await getUserProjectIds(req.user!.id);
-      filter.projectId = { $in: allowedProjects };
-    }
-    if (req.query.projectId && isValidObjectId(String(req.query.projectId))) {
-      filter.projectId = String(req.query.projectId);
-    }
+    const filter: Record<string, unknown> = await projectScope(req.user!.id, req.user!.role, req.query.projectId as string | undefined);
     if (req.query.status) filter.status = String(req.query.status);
 
     const items = await ResearchExperiment.find(filter)
@@ -54,7 +47,7 @@ router.get(
   '/:id',
   asyncHandler(async (req, res) => {
     if (!isValidObjectId(req.params.id)) throw new AppError(400, 'Invalid ID', 'INVALID_ID');
-    const exp = await ResearchExperiment.findById(req.params.id)
+    const exp = await ResearchExperiment.findOne({ _id: req.params.id, ...await projectScope(req.user!.id, req.user!.role) })
       .populate('projectId', 'projectId name category')
       .populate('authorIds', 'empId fullName designation')
       .populate('createdBy', 'empId fullName')
@@ -69,10 +62,8 @@ router.post(
   validate(experimentSchema),
   asyncHandler(async (req, res) => {
     if (!isValidObjectId(req.body.projectId)) throw new AppError(400, 'Invalid projectId', 'INVALID_ID');
-    if (req.user!.role !== 'ADMIN') {
-      const allowed = await getUserProjectIds(req.user!.id);
-      if (!allowed.includes(req.body.projectId)) throw new AppError(403, 'Forbidden', 'FORBIDDEN');
-    }
+    await projectScope(req.user!.id, req.user!.role, req.body.projectId);
+    await requireProjectParticipants(req.body.projectId, req.body.authorIds);
     const experimentId = await generateSequenceId('research_exp', 'WD-EXP', 4);
     const authors = Array.from(new Set([req.user!.id, ...(req.body.authorIds || []).filter(isValidObjectId)]));
 
@@ -91,7 +82,7 @@ router.patch(
   validate(experimentSchema.partial()),
   asyncHandler(async (req, res) => {
     if (!isValidObjectId(req.params.id)) throw new AppError(400, 'Invalid ID', 'INVALID_ID');
-    const exp = await ResearchExperiment.findById(req.params.id);
+    const exp = await ResearchExperiment.findOne({ _id: req.params.id, ...await projectScope(req.user!.id, req.user!.role) });
     if (!exp) throw new AppError(404, 'Experiment not found', 'NOT_FOUND');
     if (
       req.user!.role !== 'ADMIN' &&
@@ -100,6 +91,9 @@ router.patch(
     ) {
       throw new AppError(403, 'Forbidden', 'FORBIDDEN');
     }
+    if (req.body.projectId !== undefined) await projectScope(req.user!.id, req.user!.role, req.body.projectId);
+    if (req.body.authorIds || req.body.projectId)
+      await requireProjectParticipants(req.body.projectId || String(exp.projectId), req.body.authorIds || exp.authorIds.map(String));
     Object.assign(exp, req.body);
     await exp.save();
     res.json({ success: true, data: { ...exp.toObject(), id: String(exp._id) } });

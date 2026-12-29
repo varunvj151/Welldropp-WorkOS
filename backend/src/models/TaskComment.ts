@@ -8,6 +8,7 @@ export interface ITaskComment extends Document {
   attachments: {
     name: string;
     url: string;
+    storageKey?: string;
     mimeType: string;
     sizeBytes: number;
   }[];
@@ -26,6 +27,7 @@ const taskCommentSchema = new Schema<ITaskComment>(
         {
           name: String,
           url: String,
+          storageKey: String,
           mimeType: String,
           sizeBytes: Number,
         },

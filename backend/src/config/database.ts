@@ -24,6 +24,8 @@ function ensureSrvDnsResolver(uri: string): void {
 }
 
 export async function connectDatabase(uri: string = env.MONGODB_URI, dbName: string = env.MONGODB_DB_NAME): Promise<typeof mongoose> {
+  if (env.NODE_ENV === 'test' && (!/^mongodb:\/\/127\.0\.0\.1:/.test(uri) || !dbName.endsWith('_test')))
+    throw new Error('Tests require an isolated local replica set');
   ensureSrvDnsResolver(uri);
   mongoose.set('strictQuery', true);
   const conn = await mongoose.connect(uri, {
@@ -32,6 +34,10 @@ export async function connectDatabase(uri: string = env.MONGODB_URI, dbName: str
     minPoolSize: 2,
     serverSelectionTimeoutMS: 10000,
     socketTimeoutMS: 45000,
+    tls: env.NODE_ENV === 'production' ? true : undefined,
+    bufferCommands: false,
+    waitQueueTimeoutMS: 10000,
+    autoCreate: env.NODE_ENV !== 'production',
     autoIndex: env.NODE_ENV !== 'production',
   });
 
@@ -44,6 +50,10 @@ export async function connectDatabase(uri: string = env.MONGODB_URI, dbName: str
     supportsTransactions = false;
   }
 
+  if (env.NODE_ENV === 'production' && !supportsTransactions) {
+    await disconnectDatabase();
+    throw new Error('A transactional database is required');
+  }
   logger.info('Connected to MongoDB', {
     dbName,
     transactionsEnabled: supportsTransactions,
@@ -71,6 +81,7 @@ export function canUseTransactions(): boolean {
  */
 export async function withTransaction<T>(fn: (session: ClientSession | null) => Promise<T>): Promise<T> {
   if (!canUseTransactions()) {
+    if (env.NODE_ENV === 'production') throw new Error('Transaction support unavailable');
     return fn(null);
   }
   const session = await mongoose.startSession();

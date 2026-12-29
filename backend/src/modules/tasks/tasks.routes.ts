@@ -1,3 +1,5 @@
+import { publicWebLink, literalSearch } from '../../middleware/validate';
+import { bindAttachments } from '../files/files.routes';
 import { Router } from 'express';
 import { z } from 'zod';
 import { withTransaction } from '../../config/database';
@@ -16,13 +18,18 @@ import { TaskStatusHistory } from '../../models/TaskStatusHistory';
 import { TaskSubmission } from '../../models/TaskSubmission';
 import { TeamMembership } from '../../models/TeamMembership';
 import { User } from '../../models/User';
-import { emitToAdmins, emitToProject, emitToUser } from '../../realtime/socket';
+import { emitToAdmins, emitTask, taskAudience, emitToUser } from '../../realtime/socket';
 import { generateSequenceId } from '../../utils/idGenerator';
 import { isValidObjectId, paginatedResponse, parsePagination } from '../../utils/pagination';
 import { calculateEarnedPoints, getBasePointsForComplexity } from '../../utils/scoring';
 import { logAudit } from '../audit/audit.service';
 import { dispatchNotification, dispatchToAdmins, dispatchToUsers } from '../notifications/notifications.service';
 import { recalculateProjectProgress } from '../projects/projects.routes';
+
+function assertEditable(status: TaskStatus) {
+  if (['COMPLETED', 'CANCELLED', 'SUBMITTED_FOR_REVIEW'].includes(status))
+    throw new AppError(409, 'Task is closed or awaiting review', 'INVALID_STATE');
+}
 
 const router = Router();
 router.use(authenticate, requirePasswordChanged);
@@ -83,7 +90,6 @@ const workerAllowedStatuses = new Set<TaskStatus>([
   'ACCEPTED',
   'IN_PROGRESS',
   'BLOCKED',
-  'SUBMITTED_FOR_REVIEW',
 ]);
 
 async function checkAndGrantAchievements(userId: string) {
@@ -164,7 +170,7 @@ router.get(
       filter.isApprovedLeaveProtected = { $ne: true };
     }
     if (req.query.search && String(req.query.search).trim()) {
-      const q = String(req.query.search).trim();
+      const q = literalSearch(req.query.search);
       const searchCond = [
         { title: { $regex: q, $options: 'i' } },
         { taskId: { $regex: q, $options: 'i' } },
@@ -226,6 +232,8 @@ router.post(
     const basePoints = getBasePointsForComplexity(req.body.complexity, req.body.basePoints);
     const initialStatus: TaskStatus =
       req.body.status || (assigneeIds.length > 0 ? 'ASSIGNED' : 'BACKLOG');
+    if (['COMPLETED', 'SUBMITTED_FOR_REVIEW'].includes(initialStatus))
+      throw new AppError(409, 'Use submit and review', 'INVALID_STATE');
     const taskId = await generateSequenceId('task', 'WD-TSK', 4);
 
     const task = await Task.create({
@@ -274,7 +282,7 @@ router.post(
 
     await recalculateProjectProgress(String(project._id));
 
-    emitToProject(String(project._id), 'task:created', {
+    emitTask(task, 'task:created', {
       taskId: String(task._id),
       code: task.taskId,
       projectId: String(project._id),
@@ -373,6 +381,10 @@ router.patch(
     const existing = await Task.findById(req.params.id);
     if (!existing) throw new AppError(404, 'Task not found', 'NOT_FOUND');
 
+    if ((req.body.status && req.body.status !== existing.status) || req.body.assigneeIds || req.body.primaryAssigneeId) {
+      assertEditable(existing.status);
+      if (req.body.status === 'SUBMITTED_FOR_REVIEW') throw new AppError(409, 'Use submit', 'INVALID_STATE');
+    }
     const prevStatus = existing.status;
     const prevAssignees = new Set((existing.assigneeIds || []).map(String));
 
@@ -411,7 +423,7 @@ router.patch(
 
     await recalculateProjectProgress(String(existing.projectId));
 
-    emitToProject(String(existing.projectId), 'task:updated', {
+    emitTask(existing, 'task:updated', {
       taskId: String(existing._id),
       status: existing.status,
       progress: existing.progress,
@@ -460,6 +472,7 @@ router.post(
         ? req.body.primaryAssigneeId
         : assigneeIds[0];
 
+    assertEditable(task.status);
     task.assigneeIds = assigneeIds as unknown as typeof task.assigneeIds;
     task.primaryAssigneeId = primaryAssigneeId as unknown as typeof task.primaryAssigneeId;
     if (task.status === 'BACKLOG') task.status = 'ASSIGNED';
@@ -542,6 +555,9 @@ router.patch(
     const task = await Task.findById(req.params.id);
     if (!task) throw new AppError(404, 'Task not found', 'NOT_FOUND');
 
+    assertEditable(task.status);
+    if (['SUBMITTED_FOR_REVIEW', 'COMPLETED'].includes(req.body.status) && req.user!.role === 'ADMIN')
+      throw new AppError(409, 'Use submit and review', 'INVALID_STATE');
     if (req.body.status && req.user!.role !== 'ADMIN') {
       if (req.body.status === 'COMPLETED' || req.body.status === 'CANCELLED') {
         throw new AppError(
@@ -584,7 +600,7 @@ router.patch(
     }
 
     const projectProgress = await recalculateProjectProgress(String(task.projectId));
-    emitToProject(String(task.projectId), 'task:updated', {
+    emitTask(task, 'task:updated', {
       taskId: String(task._id),
       status: task.status,
       progress: task.progress,
@@ -607,6 +623,7 @@ router.post(
     const task = await Task.findById(req.params.id);
     if (!task) throw new AppError(404, 'Task not found', 'NOT_FOUND');
 
+    assertEditable(task.status);
     const prevStatus = task.status;
     task.status = 'BLOCKED';
     task.blocker = {
@@ -821,19 +838,29 @@ router.post(
     if (!allowed) throw new AppError(403, 'Not authorized', 'FORBIDDEN');
 
     const mentionIds = (req.body.mentionUserIds || []).filter(isValidObjectId);
-    const comment = await TaskComment.create({
-      taskId: req.params.id,
-      authorId: req.user!.id,
-      body: req.body.body,
-      mentionUserIds: mentionIds,
-      attachments: req.body.attachments || [],
+    const audience = taskAudience(task);
+    if (mentionIds.some((id: string) => !audience.includes(id) && id !== req.user!.id)) {
+      const others = [...new Set<string>(mentionIds)].filter(id => !audience.includes(id));
+      if (await User.countDocuments({ _id: { $in: others }, role: 'ADMIN', status: 'ACTIVE' }) !== others.length)
+        throw new AppError(403, 'Mention requires task access', 'FORBIDDEN');
+    }
+    const comment = await withTransaction(async session => {
+      const attachments = await bindAttachments(req.body.attachments, req.user!.id, req.params.id, session);
+      const [saved] = await TaskComment.create([{
+        taskId: req.params.id,
+        authorId: req.user!.id,
+        body: req.body.body,
+        mentionUserIds: mentionIds,
+        attachments,
+      }], { session });
+      return saved;
     });
 
     const populated = await TaskComment.findById(comment._id)
       .populate('authorId', 'empId fullName role avatarUrl designation')
       .lean();
 
-    emitToProject(String(task.projectId), 'task:comment', {
+    emitTask(task, 'task:comment', {
       taskId: req.params.id,
       comment: { ...populated, id: String(comment._id) },
     });
@@ -860,7 +887,7 @@ router.post(
   validate(
     z.object({
       summary: z.string().min(5).max(4000),
-      evidenceLinks: z.array(z.string().max(1000)).optional().default([]),
+      evidenceLinks: z.array(z.string().max(1000).refine(publicWebLink, 'Use a public HTTPS link')).max(20).optional().default([]),
       attachments: z
         .array(
           z.object({
@@ -882,47 +909,51 @@ router.post(
     const { allowed } = await canUserAccessTask(req.user!.id, req.user!.role, req.params.id);
     if (!allowed) throw new AppError(403, 'Not authorized to submit this task', 'FORBIDDEN');
 
-    // Return existing submission if retried with same idempotencyKey (safe offline queue replay!)
-    if (req.body.idempotencyKey) {
-      const existing = await TaskSubmission.findOne({
-        submittedBy: req.user!.id,
-        idempotencyKey: req.body.idempotencyKey,
-      }).lean();
-      if (existing) {
-        res.json({ success: true, data: { ...existing, id: String(existing._id), deduplicated: true } });
-        return;
+    const uid = req.user!.id;
+    const key: string | null = req.body.idempotencyKey || null;
+    const result = await withTransaction(async session => {
+      if (!session) throw new AppError(503, 'Transactions required', 'TRANSACTIONS_REQUIRED');
+      const task = await Task.findById(req.params.id).session(session);
+      if (!task) throw new AppError(404, 'Task not found', 'NOT_FOUND');
+      if (req.user!.role !== 'ADMIN' && String(task.primaryAssigneeId) !== uid &&
+          !task.assigneeIds.some(id => String(id) === uid))
+        throw new AppError(403, 'Assignment required', 'FORBIDDEN');
+      if (key) {
+        const existing = await TaskSubmission.findOne({ submittedBy: uid, idempotencyKey: key }).session(session);
+        if (existing) {
+          if (String(existing.taskId) !== String(task._id) || existing.summary !== req.body.summary.trim() ||
+              JSON.stringify(existing.evidenceLinks) !== JSON.stringify(req.body.evidenceLinks) ||
+              JSON.stringify(existing.attachments.map(a => a.url)) !== JSON.stringify(req.body.attachments.map((a: { url: string }) => a.url)))
+            throw new AppError(409, 'Request key already used', 'KEY_CONFLICT');
+          return { task, submission: existing, replay: true };
+        }
       }
-    }
+      if (['COMPLETED', 'CANCELLED', 'SUBMITTED_FOR_REVIEW'].includes(task.status) ||
+          await TaskSubmission.exists({ taskId: task._id, status: 'PENDING_REVIEW' }).session(session))
+        throw new AppError(409, 'Task cannot accept another submission', 'INVALID_STATE');
 
-    const task = await Task.findById(req.params.id);
-    if (!task) throw new AppError(404, 'Task not found', 'NOT_FOUND');
-    if (task.status === 'COMPLETED' || task.status === 'CANCELLED') {
-      throw new AppError(400, `Cannot submit a task in status ${task.status}`, 'INVALID_STATE');
-    }
-
-    const prevStatus = task.status;
-    const submission = await TaskSubmission.create({
-      taskId: task._id,
-      submittedBy: req.user!.id,
-      summary: req.body.summary,
-      evidenceLinks: req.body.evidenceLinks || [],
-      attachments: req.body.attachments || [],
-      idempotencyKey: req.body.idempotencyKey || null,
-      status: 'PENDING_REVIEW',
+      // Serialize competing requests on the same task before inserting any dependent rows.
+      const prevStatus = task.status;
+      task.status = 'SUBMITTED_FOR_REVIEW';
+      task.progress = Math.max(task.progress, 95);
+      task.submittedAt = new Date();
+      await task.save({ session });
+      const attachments = await bindAttachments(req.body.attachments, uid, req.params.id, session);
+      const [submission] = await TaskSubmission.create([{
+        taskId: task._id, submittedBy: uid, summary: req.body.summary, evidenceLinks: req.body.evidenceLinks,
+        attachments, idempotencyKey: key, status: 'PENDING_REVIEW',
+      }], { session });
+      await TaskStatusHistory.create([{
+        taskId: task._id, fromStatus: prevStatus, toStatus: task.status, changedBy: uid,
+        note: 'Work submitted for review',
+      }], { session });
+      return { task, submission, replay: false };
     });
-
-    task.status = 'SUBMITTED_FOR_REVIEW';
-    task.progress = Math.max(task.progress, 95);
-    task.submittedAt = new Date();
-    await task.save();
-
-    await TaskStatusHistory.create({
-      taskId: task._id,
-      fromStatus: prevStatus,
-      toStatus: 'SUBMITTED_FOR_REVIEW',
-      changedBy: req.user!.id,
-      note: 'Work submitted for review',
-    });
+    const { task, submission } = result;
+    if (result.replay) {
+      res.json({ success: true, data: { ...submission.toObject(), id: String(submission._id), deduplicated: true } });
+      return;
+    }
 
     emitToAdmins('task:submitted', {
       taskId: String(task._id),
@@ -990,11 +1021,14 @@ router.post(
         throw new AppError(409, 'This task has already been approved and scored', 'ALREADY_APPROVED');
       }
 
-      // Workers can never approve their own work even if somehow promoted; check reviewer != submitter when possible
-      const submissionQuery = submissionId && isValidObjectId(submissionId)
-        ? TaskSubmission.findOne({ _id: submissionId, taskId: task._id })
-        : TaskSubmission.findOne({ taskId: task._id }).sort({ createdAt: -1 });
-      const submission = await submissionQuery.session(session);
+      const pending = await TaskSubmission.find({ taskId: task._id, status: 'PENDING_REVIEW' })
+        .limit(2).session(session);
+      const submission = pending[0];
+      if (task.status !== 'SUBMITTED_FOR_REVIEW' || pending.length !== 1 ||
+          (submissionId && String(submission._id) !== submissionId))
+        throw new AppError(409, 'A single current submission is required', 'STALE_REVIEW');
+      if (String(submission.submittedBy) === req.user!.id)
+        throw new AppError(403, 'Another administrator must review your submission', 'SELF_REVIEW');
 
       const prevStatus = task.status;
       const basePoints = customBasePoints !== undefined ? customBasePoints : task.basePoints;
@@ -1154,7 +1188,7 @@ router.post(
       });
     }
 
-    emitToProject(String(result.task.projectId), 'task:reviewed', {
+    emitTask(result.task, 'task:reviewed', {
       taskId: String(result.task._id),
       decision,
       status: result.task.status,
@@ -1201,17 +1235,19 @@ router.delete(
       );
     }
 
-    await Promise.all([
-      Subtask.deleteMany({ taskId: task._id }),
-      TaskComment.deleteMany({ taskId: task._id }),
-      TaskSubmission.deleteMany({ taskId: task._id }),
-      TaskStatusHistory.deleteMany({ taskId: task._id }),
-      Task.deleteOne({ _id: task._id }),
-    ]);
+    await withTransaction(async session => {
+      const removed = await Task.deleteOne({ _id: task._id, __v: task.__v, status: { $ne: 'COMPLETED' } }, { session: session ?? undefined });
+      if (!removed.deletedCount || await ScoreLedger.exists({ taskId: task._id }).session(session))
+        throw new AppError(409, 'Task changed or scored', 'STALE_WRITE');
+      await Subtask.deleteMany({ taskId: task._id }, { session: session ?? undefined });
+      await TaskComment.deleteMany({ taskId: task._id }, { session: session ?? undefined });
+      await TaskSubmission.deleteMany({ taskId: task._id }, { session: session ?? undefined });
+      await TaskStatusHistory.deleteMany({ taskId: task._id }, { session: session ?? undefined });
+    });
 
     await recalculateProjectProgress(String(task.projectId));
 
-    emitToProject(String(task.projectId), 'task:deleted', {
+    emitTask(task, 'task:deleted', {
       taskId: String(task._id),
       code: task.taskId,
       projectId: String(task.projectId),

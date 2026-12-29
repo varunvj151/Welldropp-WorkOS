@@ -27,11 +27,15 @@ import { generateSequenceId } from '../utils/idGenerator';
 dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 
 /**
- * Development & Staging seed script ONLY.
+ * Local development only.
  * Never hardcodes credentials — reads SEED_ADMIN_PASSWORD / SEED_WORKER_PASSWORD
- * from environment or generates strong one-time random passwords printed to stdout.
+ * from environment from the local environment.
  */
 async function seed() {
+  if (process.env.NODE_ENV !== 'development' || !/^mongodb:\/\/(localhost|127\.0\.0\.1)(:|\/)/.test(process.env.MONGODB_URI || ''))
+    throw new Error('Demo seed requires an explicit local development database');
+  if (!process.env.SEED_ADMIN_PASSWORD || !process.env.SEED_WORKER_PASSWORD)
+    throw new Error('Set local demo passwords before running seed');
   await connectDatabase();
 
   const adminEmail = (process.env.SEED_ADMIN_EMAIL || 'durgamani@welldropp.com').toLowerCase();
@@ -87,9 +91,9 @@ async function seed() {
       mustChangePassword: !process.env.SEED_ADMIN_PASSWORD,
       skills: ['Architecture', 'Operations', 'Strategy'],
     });
-    console.log(`[SEED] Admin created: ${admin.empId} / ${admin.email} | temp password: ${adminPassword}`);
+    console.log('[SEED] Account setup complete');
   } else {
-    console.log(`[SEED] Admin already exists: ${admin.empId} / ${admin.email}`);
+    console.log('[SEED] Local account processed');
   }
 
   // 4. Teams
@@ -138,12 +142,12 @@ async function seed() {
         { $set: { isPrimary: true, roleInTeam: 'Engineer', active: true } },
         { upsert: true }
       );
-      console.log(`[SEED] Worker created: ${existing.empId} / ${w.email}`);
+      console.log('[SEED] Local account processed');
     }
     workers[w.email] = existing;
   }
   if (!process.env.SEED_WORKER_PASSWORD) {
-    console.log(`[SEED] Generated worker temporary password: ${workerPassword}`);
+    console.log('[SEED] Account setup complete');
   }
 
   // 6. Achievements
@@ -432,6 +436,6 @@ async function seed() {
 }
 
 seed().catch((err) => {
-  console.error('[SEED] Failed:', err);
+  console.error('[SEED] Failed');
   process.exit(1);
 });

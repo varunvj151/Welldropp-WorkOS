@@ -7,7 +7,7 @@ import { validate } from '../../middleware/validate';
 import { Announcement } from '../../models/Announcement';
 import { TeamMembership } from '../../models/TeamMembership';
 import { User } from '../../models/User';
-import { emitCompanyEvent } from '../../realtime/socket';
+import { emitToUser } from '../../realtime/socket';
 import { isValidObjectId } from '../../utils/pagination';
 import { dispatchToUsers } from '../notifications/notifications.service';
 
@@ -60,12 +60,6 @@ router.post(
       publishedBy: req.user!.id,
     });
 
-    emitCompanyEvent('announcement:new', {
-      id: String(announcement._id),
-      title: announcement.title,
-      priority: announcement.priority,
-    });
-
     // Resolve recipient list for FCM push
     let recipientIds: string[] = [];
     if (announcement.audience === 'ALL') {
@@ -89,6 +83,11 @@ router.post(
       recipientIds = users.map((u) => String(u._id));
     }
 
+    for (const uid of new Set(recipientIds)) {
+      emitToUser(uid, 'announcement:new', {
+        id: String(announcement._id), title: announcement.title, priority: announcement.priority,
+      });
+    }
     await dispatchToUsers(
       recipientIds.filter((id) => id !== req.user!.id),
       {

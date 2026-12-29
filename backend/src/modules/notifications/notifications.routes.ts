@@ -104,11 +104,14 @@ router.post(
   validate(registerTokenSchema),
   asyncHandler(async (req, res) => {
     const { token, platform, tokenType, deviceId, deviceName, appVersion } = req.body;
+    await DeviceToken.updateMany({ userId: req.user!.id, sid: req.user!.sid, token: { $ne: token } },
+      { $set: { active: false } });
     const record = await DeviceToken.findOneAndUpdate(
       { token },
       {
         $set: {
           userId: req.user!.id,
+          sid: req.user!.sid,
           platform,
           tokenType,
           deviceId,
@@ -121,7 +124,7 @@ router.post(
       { upsert: true, new: true }
     ).lean();
 
-    res.status(201).json({ success: true, data: record });
+    res.status(201).json({ success: true, data: { id: String(record._id), active: record.active } });
   })
 );
 

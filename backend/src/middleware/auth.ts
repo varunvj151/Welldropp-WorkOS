@@ -4,6 +4,7 @@ import { Role, verifyAccessToken } from '../utils/crypto';
 import { AppError } from './errorHandler';
 
 export interface AuthUser {
+  sid: string;
   id: string;
   empId: string;
   email: string;
@@ -42,7 +43,7 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
     }
 
     const user = await User.findById(payload.sub)
-      .select('_id empId email fullName role status departmentId mustChangePassword tokenVersion')
+      .select('_id empId email fullName role status departmentId mustChangePassword tokenVersion +refreshTokens')
       .lean();
 
     if (!user) {
@@ -53,11 +54,12 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
       throw new AppError(403, 'Account has been deactivated', 'ACCOUNT_DEACTIVATED');
     }
 
-    if (user.tokenVersion !== payload.tokenVersion) {
+    if (user.tokenVersion !== payload.tokenVersion || !user.refreshTokens.some(t => t.sid === payload.sid && t.expiresAt > new Date())) {
       throw new AppError(401, 'Session has been revoked. Please sign in again.', 'SESSION_REVOKED');
     }
 
     req.user = {
+      sid: payload.sid,
       id: String(user._id),
       empId: user.empId,
       email: user.email,

@@ -58,3 +58,11 @@ coverage/
 Thumbs.db
 .vscode/
 .idea/
+.env.*
+*.key
+*.pfx
+*.p8
+*.p12
+**/*firebase-adminsdk*.json
+**/*service-account*.json
+!.env.example

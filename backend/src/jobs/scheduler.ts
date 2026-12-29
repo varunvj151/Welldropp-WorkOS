@@ -1,3 +1,8 @@
+import mongoose from 'mongoose';
+import { randomUUID } from 'crypto';
+import { withTransaction } from '../config/database';
+import { StoredObject } from '../models/StoredObject';
+import { retryCleanup } from '../modules/files/files.routes';
 import cron, { ScheduledTask } from 'node-cron';
 import { env } from '../config/env';
 import { logger } from '../config/logger';
@@ -8,7 +13,7 @@ import { generateSequenceId } from '../utils/idGenerator';
 
 let scheduledJobs: ScheduledTask[] = [];
 
-export async function runDeadlineAndOverdueSweep(): Promise<{
+async function sweep(): Promise<{
   remindersSent: number;
   overdueAlertsSent: number;
   milestoneAlertsSent: number;
@@ -38,7 +43,7 @@ export async function runDeadlineAndOverdueSweep(): Promise<{
         body: `"${t.title}" is due on ${t.deadline?.toISOString().slice(0, 10)}.`,
         priority: 'DEFAULT',
         data: { screen: 'task', taskId: String(t._id) },
-        dedupeKey: `deadline_soon:${String(t._id)}:${t.deadline?.toISOString().slice(0, 10)}`,
+        dedupeKey: `deadline_soon:${String(t._id)}:${t.deadline?.toISOString()}`,
       });
       remindersSent += 1;
     }
@@ -65,7 +70,7 @@ export async function runDeadlineAndOverdueSweep(): Promise<{
         body: `"${t.title}" passed its deadline. Update status or request an extension.`,
         priority: 'HIGH',
         data: { screen: 'task', taskId: String(t._id) },
-        dedupeKey: `overdue:${String(t._id)}:${now.toISOString().slice(0, 10)}`,
+        dedupeKey: `overdue:${String(t._id)}:${t.deadline?.toISOString()}`,
       });
     }
     await dispatchToAdmins({
@@ -74,7 +79,7 @@ export async function runDeadlineAndOverdueSweep(): Promise<{
       body: `"${t.title}" has passed its scheduled deadline.`,
       priority: 'HIGH',
       data: { screen: 'task', taskId: String(t._id) },
-      dedupeKey: `overdue_admin:${String(t._id)}:${now.toISOString().slice(0, 10)}`,
+      dedupeKey: `overdue_admin:${String(t._id)}:${t.deadline?.toISOString()}`,
     });
     t.overdueAlertSent = true;
     await t.save();
@@ -109,7 +114,7 @@ export async function runDeadlineAndOverdueSweep(): Promise<{
   return { remindersSent, overdueAlertsSent, milestoneAlertsSent };
 }
 
-export async function runRecurringTaskGenerator(): Promise<number> {
+async function generate(): Promise<number> {
   const now = new Date();
   const templates = await Task.find({
     'recurrence.enabled': true,
@@ -117,86 +122,121 @@ export async function runRecurringTaskGenerator(): Promise<number> {
   }).limit(50);
 
   let createdCount = 0;
-  for (const tpl of templates) {
-    const rec = tpl.recurrence!;
-    if (rec.endDate && rec.endDate < now) {
-      rec.enabled = false;
-      await tpl.save();
-      continue;
-    }
+  for (const template of templates) {
+    const created = await withTransaction(async session => {
+      if (!session) throw new Error('Recurring tasks require transactions');
+      const tpl = await Task.findOne({ _id: template._id, 'recurrence.enabled': true,
+        'recurrence.nextRunAt': template.recurrence!.nextRunAt }).session(session);
+      if (!tpl) return false;
+      const rec = tpl.recurrence!;
+      if (rec.endDate && rec.endDate < rec.nextRunAt!) {
+        rec.enabled = false;
+        await tpl.save({ session });
+        return false;
+      }
 
-    const newTaskId = await generateSequenceId('task', 'WD-TSK', 4);
-    const nextRun = new Date(rec.nextRunAt || now);
-    if (rec.frequency === 'DAILY') nextRun.setDate(nextRun.getDate() + (rec.interval || 1));
-    else if (rec.frequency === 'WEEKLY') nextRun.setDate(nextRun.getDate() + 7 * (rec.interval || 1));
-    else nextRun.setMonth(nextRun.getMonth() + (rec.interval || 1));
+      const newTaskId = await generateSequenceId('task', 'WD-TSK', 4, session);
+      const nextRun = new Date(rec.nextRunAt || now);
+      if (rec.frequency === 'DAILY') nextRun.setDate(nextRun.getDate() + (rec.interval || 1));
+      else if (rec.frequency === 'WEEKLY') nextRun.setDate(nextRun.getDate() + 7 * (rec.interval || 1));
+      else nextRun.setMonth(nextRun.getMonth() + (rec.interval || 1));
 
-    await Task.create({
-      taskId: newTaskId,
-      title: tpl.title,
-      description: tpl.description,
-      projectId: tpl.projectId,
-      sprintId: tpl.sprintId,
-      category: tpl.category,
-      priority: tpl.priority,
-      status: tpl.assigneeIds.length ? 'ASSIGNED' : 'BACKLOG',
-      assigneeIds: tpl.assigneeIds,
-      primaryAssigneeId: tpl.primaryAssigneeId,
-      reviewerId: tpl.reviewerId,
-      deadline: nextRun,
-      complexity: tpl.complexity,
-      estimatedHours: tpl.estimatedHours,
-      basePoints: tpl.basePoints,
-      checklist: (tpl.checklist || []).map((c: { text: string }) => ({ text: c.text, completed: false })),
-      parentTemplateTaskId: tpl._id,
-      createdBy: tpl.createdBy,
+      await Task.create([{
+        taskId: newTaskId,
+        title: tpl.title,
+        description: tpl.description,
+        projectId: tpl.projectId,
+        sprintId: tpl.sprintId,
+        category: tpl.category,
+        priority: tpl.priority,
+        status: tpl.assigneeIds.length ? 'ASSIGNED' : 'BACKLOG',
+        assigneeIds: tpl.assigneeIds,
+        primaryAssigneeId: tpl.primaryAssigneeId,
+        reviewerId: tpl.reviewerId,
+        deadline: nextRun,
+        complexity: tpl.complexity,
+        estimatedHours: tpl.estimatedHours,
+        basePoints: tpl.basePoints,
+        checklist: (tpl.checklist || []).map((c: { text: string }) => ({ text: c.text, completed: false })),
+        parentTemplateTaskId: tpl._id,
+        createdBy: tpl.createdBy,
+      }], { session });
+
+      rec.nextRunAt = nextRun;
+      await tpl.save({ session });
+      return true;
     });
-
-    rec.nextRunAt = nextRun;
-    await tpl.save();
-    createdCount += 1;
+    if (created) createdCount += 1;
   }
 
   return createdCount;
 }
 
-export function startScheduler(): void {
-  if (!env.ENABLE_SCHEDULER) {
-    logger.info('Background scheduler disabled via ENABLE_SCHEDULER=false');
-    return;
+// _id is the lock. A crash releases ownership at expiry. A late owner cannot release its successor.
+export const JobLease = mongoose.model('JobLease', new mongoose.Schema({
+  _id: String, owner: String, until: Date, lastSuccess: Date, lastFailure: Date, failures: Number,
+}, { collection: 'job_leases' }));
+
+export async function runClaimed<T>(name: string, work: () => Promise<T>): Promise<T | undefined> {
+  if (mongoose.connection.readyState !== 1) throw new Error('Database unavailable');
+  const owner = randomUUID();
+  const now = new Date();
+  try {
+    await JobLease.findOneAndUpdate({ _id: name, until: { $lte: now } }, {
+      $set: { owner, until: new Date(now.getTime() + 300000) },
+    }, { upsert: true });
+  } catch (err) {
+    if ((err as { code?: number }).code === 11000) return;
+    throw err;
   }
-
-  const deadlineJob = cron.schedule('*/15 * * * *', async () => {
-    try {
-      const result = await runDeadlineAndOverdueSweep();
-      if (result.remindersSent || result.overdueAlertsSent || result.milestoneAlertsSent) {
-        logger.info('Deadline sweep completed', result);
-      }
-    } catch (err) {
-      logger.error('Deadline sweep failed', {
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  });
-
-  const recurringJob = cron.schedule('0 * * * *', async () => {
-    try {
-      const count = await runRecurringTaskGenerator();
-      if (count > 0) logger.info('Recurring tasks generated', { count });
-    } catch (err) {
-      logger.error('Recurring task generator failed', {
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  });
-
-  scheduledJobs = [deadlineJob, recurringJob];
-  logger.info('Background scheduler started (deadline sweep every 15m, recurring tasks hourly)');
+  const filter = { _id: name, owner };
+  try {
+    const result = await work();
+    await JobLease.updateOne(filter, { $set: { lastSuccess: new Date(), until: new Date(0), failures: 0 } });
+    return result;
+  } catch (error) {
+    await JobLease.updateOne(filter, {
+      $inc: { failures: 1 }, $set: { lastFailure: new Date(), until: new Date(0) },
+    });
+    throw error;
+  }
 }
 
-export function stopScheduler(): void {
+export const runDeadlineAndOverdueSweep = () => runClaimed('deadlines', sweep);
+export const runRecurringTaskGenerator = () => runClaimed('recurrence', generate);
+export const runCleanup = () => runClaimed('upload-cleanup', async () => {
+  const rows = await StoredObject.find({ status: 'cleanup', taskId: null }).limit(25);
+  for (const row of rows) await retryCleanup(String(row._id));
+});
+
+const running = new Set<Promise<void>>();
+function trigger(name: string, action: () => Promise<unknown>) {
+  const job = action().then(() => {}).catch(() => logger.error('Scheduled job failed', { job: name }));
+  running.add(job);
+  void job.finally(() => running.delete(job));
+}
+function deadlines() {
+  trigger('deadlines', runDeadlineAndOverdueSweep);
+  trigger('upload-cleanup', runCleanup);
+}
+function recurrence() { trigger('recurrence', runRecurringTaskGenerator); }
+export function recoverJobs() { deadlines(); recurrence(); }
+
+export function startScheduler(): void {
+  if (!env.ENABLE_SCHEDULER || scheduledJobs.length) return;
+  scheduledJobs = [
+    cron.schedule('*/15 * * * *', deadlines, { noOverlap: true }),
+    cron.schedule('0 * * * *', recurrence, { noOverlap: true }),
+  ];
+  mongoose.connection.on('reconnected', recoverJobs);
+  recoverJobs();
+}
+
+export async function stopScheduler() {
+  mongoose.connection.off('reconnected', recoverJobs);
   for (const job of scheduledJobs) {
     job.stop();
   }
   scheduledJobs = [];
+  await Promise.allSettled(running);
 }

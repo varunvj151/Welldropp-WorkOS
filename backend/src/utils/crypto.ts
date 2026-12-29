@@ -10,6 +10,8 @@ export interface AccessTokenPayload {
   empId: string;
   role: Role;
   tokenVersion: number;
+  sid: string;
+  exp?: number;
   type: 'access';
 }
 
@@ -52,6 +54,7 @@ export function generateTemporaryPassword(): string {
 }
 
 export function signAccessToken(user: {
+  sid: string;
   id: string;
   empId: string;
   role: Role;
@@ -59,6 +62,7 @@ export function signAccessToken(user: {
 }): string {
   const payload: AccessTokenPayload = {
     sub: user.id,
+    sid: user.sid,
     empId: user.empId,
     role: user.role,
     tokenVersion: user.tokenVersion,
@@ -94,12 +98,19 @@ export function signRefreshToken(user: {
   return { token, jti, expiresAt };
 }
 
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+function validClaims(payload: AccessTokenPayload | RefreshTokenPayload) {
+  return typeof payload.sub === 'string' && /^[a-f0-9]{24}$/.test(payload.sub) &&
+    Number.isSafeInteger(payload.tokenVersion) && 'exp' in payload && Number.isSafeInteger(payload.exp);
+}
+
 export function verifyAccessToken(token: string): AccessTokenPayload {
   const decoded = jwt.verify(token, env.JWT_ACCESS_SECRET, {
+    algorithms: ['HS256'],
     issuer: 'welldropp-workos',
     audience: 'welldropp-workos-mobile',
   }) as AccessTokenPayload;
-  if (decoded.type !== 'access') {
+  if (decoded.type !== 'access' || !validClaims(decoded) || !uuid.test(decoded.sid) || !['WORKER','ADMIN'].includes(decoded.role)) {
     throw new Error('Invalid token type');
   }
   return decoded;
@@ -107,10 +118,11 @@ export function verifyAccessToken(token: string): AccessTokenPayload {
 
 export function verifyRefreshToken(token: string): RefreshTokenPayload {
   const decoded = jwt.verify(token, env.JWT_REFRESH_SECRET, {
+    algorithms: ['HS256'],
     issuer: 'welldropp-workos',
     audience: 'welldropp-workos-mobile',
   }) as RefreshTokenPayload;
-  if (decoded.type !== 'refresh') {
+  if (decoded.type !== 'refresh' || !validClaims(decoded) || !uuid.test(decoded.jti)) {
     throw new Error('Invalid token type');
   }
   return decoded;

@@ -1,3 +1,4 @@
+import { literalSearch } from '../../middleware/validate';
 import { Router } from 'express';
 import { authenticate, requirePasswordChanged } from '../../middleware/auth';
 import { requireAdmin } from '../../middleware/authorize';
@@ -396,7 +397,7 @@ router.get(
     const params = parsePagination(req.query as Record<string, unknown>, 40, 100);
     const filter: Record<string, unknown> = {};
     if (req.query.entityType) filter.entityType = String(req.query.entityType);
-    if (req.query.action) filter.action = { $regex: String(req.query.action), $options: 'i' };
+    if (req.query.action) filter.action = { $regex: literalSearch(req.query.action), $options: 'i' };
 
     const [items, total] = await Promise.all([
       AuditLog.find(filter)

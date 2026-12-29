@@ -1,3 +1,4 @@
+import { randomUUID as syntheticId } from 'crypto';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import request from 'supertest';
@@ -38,10 +39,7 @@ beforeAll(async () => {
   process.env.BCRYPT_ROUNDS = '4';
   process.env.ENABLE_SCHEDULER = 'false';
 
-  if (process.env.TEST_MONGODB_URI) {
-    await connectDatabase(process.env.TEST_MONGODB_URI, 'welldropp_workos_test');
-    await mongoose.connection.dropDatabase();
-  } else {
+  {
     replSet = await MongoMemoryReplSet.create({
       replSet: { count: 1, storageEngine: 'wiredTiger' },
     });
@@ -86,7 +84,7 @@ describe('WellDropp WorkOS API — End-to-End & Security Verification', () => {
   it('rejects invalid credentials', async () => {
     const res = await request(app)
       .post('/api/v1/auth/login')
-      .send({ identifier: ADMIN_EMAIL, password: 'WrongPassword!' });
+      .send({ identifier: ADMIN_EMAIL, password: syntheticId() });
     expect(res.status).toBe(401);
     expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
   });
@@ -94,7 +92,7 @@ describe('WellDropp WorkOS API — End-to-End & Security Verification', () => {
   it('does NOT expose public registration route', async () => {
     const res = await request(app)
       .post('/api/v1/auth/register')
-      .send({ email: 'hacker@evil.com', password: 'Password123!' });
+      .send({ email: 'hacker@evil.com', password: syntheticId() });
     expect(res.status).toBe(404);
   });
 

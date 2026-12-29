@@ -21,6 +21,7 @@ export const apiRateLimiter = rateLimit({
 export const authRateLimiter = rateLimit({
   windowMs: env.RATE_LIMIT_WINDOW_MS,
   max: env.AUTH_RATE_LIMIT_MAX,
+  skipSuccessfulRequests: true,
   standardHeaders: true,
   legacyHeaders: false,
   skip: isTest,
@@ -31,4 +32,10 @@ export const authRateLimiter = rateLimit({
       message: 'Too many authentication attempts. Please try again later.',
     },
   },
+});
+
+export const refreshRateLimiter = rateLimit({
+  windowMs: env.RATE_LIMIT_WINDOW_MS, max: env.AUTH_RATE_LIMIT_MAX * 3, skipSuccessfulRequests: true,
+  standardHeaders: true, legacyHeaders: false, skip: isTest,
+  message: { success: false, error: { code: 'RATE_LIMITED', message: 'Retry later' } },
 });

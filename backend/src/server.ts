@@ -10,12 +10,12 @@ import { initSocketServer } from './realtime/socket';
 
 async function bootstrap() {
   initFirebaseAdmin();
-  await connectDatabase();
+
 
   const app = createApp();
   const server = http.createServer(app);
-  initSocketServer(server);
-  startScheduler();
+  const io = initSocketServer(server);
+  let stopping = false;
 
   server.listen(env.PORT, '0.0.0.0', () => {
     logger.info(`WellDropp WorkOS API listening on port ${env.PORT}`, {
@@ -25,17 +25,27 @@ async function bootstrap() {
   });
 
   const shutdown = async (signal: string) => {
+    if (stopping) return;
+    stopping = true;
     logger.info(`Received ${signal}, shutting down gracefully...`);
-    stopScheduler();
-    server.close(async () => {
-      await disconnectDatabase();
-      process.exit(0);
-    });
-    setTimeout(() => process.exit(1), 10000);
+    setTimeout(() => process.exit(1), 10000).unref();
+    await Promise.all([stopScheduler(), io.close()]);
+    await disconnectDatabase();
+    process.exit(0);
   };
 
   process.on('SIGINT', () => void shutdown('SIGINT'));
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  for (let attempt = 1; !stopping; attempt++) {
+    try {
+      await connectDatabase();
+      if (!stopping) startScheduler();
+      break;
+    } catch {
+      logger.warn('Retrying database connection', { attempt });
+      await new Promise(resolve => setTimeout(resolve, Math.min(30000, 1000 * 2 ** attempt)));
+    }
+  }
 }
 
 bootstrap().catch((err) => {

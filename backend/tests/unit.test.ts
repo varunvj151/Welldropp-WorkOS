@@ -58,11 +58,11 @@ describe('WellDropp WorkOS Core Unit Tests', () => {
     expect(await verifyPassword('WrongPass!', hash)).toBe(false);
     expect(sha256Hex('token')).toHaveLength(64);
 
-    const access = signAccessToken({ id: 'u1', empId: 'WD-EMP-0001', role: 'WORKER', tokenVersion: 0 });
-    const refresh = signRefreshToken({ id: 'u1', tokenVersion: 0 });
+    const access = signAccessToken({ sid: crypto.randomUUID(), id: '012345678901234567890abc', empId: 'WD-EMP-0001', role: 'WORKER', tokenVersion: 0 });
+    const refresh = signRefreshToken({ id: '012345678901234567890abc', tokenVersion: 0 });
 
-    expect(verifyAccessToken(access).sub).toBe('u1');
-    expect(verifyRefreshToken(refresh.token).sub).toBe('u1');
+    expect(verifyAccessToken(access).sub).toBe('012345678901234567890abc');
+    expect(verifyRefreshToken(refresh.token).sub).toBe('012345678901234567890abc');
     expect(() => verifyRefreshToken(access)).toThrow();
     expect(() => verifyAccessToken(refresh.token)).toThrow();
   });

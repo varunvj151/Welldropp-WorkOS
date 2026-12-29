@@ -23,3 +23,4 @@ export { Announcement } from './Announcement';
 export { Notification } from './Notification';
 export { DeviceToken } from './DeviceToken';
 export { AuditLog } from './AuditLog';
+export { StoredObject } from './StoredObject';

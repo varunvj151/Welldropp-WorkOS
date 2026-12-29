@@ -2,6 +2,7 @@ import mongoose, { Document, Model, Schema } from 'mongoose';
 
 export interface IRefreshTokenEntry {
   jti: string;
+  sid?: string;
   tokenHash: string;
   deviceLabel?: string;
   expiresAt: Date;
@@ -48,6 +49,7 @@ export interface IUser extends Document {
 
 const refreshTokenSchema = new Schema<IRefreshTokenEntry>(
   {
+    sid: String,
     jti: { type: String, required: true },
     tokenHash: { type: String, required: true },
     deviceLabel: { type: String, default: 'Android' },

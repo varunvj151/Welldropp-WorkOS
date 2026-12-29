@@ -1,8 +1,9 @@
+import { disconnectUser } from '../../realtime/socket';
 import { Router } from 'express';
 import { z } from 'zod';
 import { authenticate } from '../../middleware/auth';
 import { AppError, asyncHandler } from '../../middleware/errorHandler';
-import { authRateLimiter } from '../../middleware/rateLimit';
+import { authRateLimiter, refreshRateLimiter } from '../../middleware/rateLimit';
 import { validate } from '../../middleware/validate';
 import { DeviceToken } from '../../models/DeviceToken';
 import { TeamMembership } from '../../models/TeamMembership';
@@ -37,6 +38,7 @@ const changePasswordSchema = z.object({
     .string()
     .min(10, 'Password must be at least 10 characters long')
     .max(128)
+    .refine((s) => Buffer.byteLength(s) <= 72, 'Use at most 72 UTF-8 bytes')
     .regex(/[A-Z]/, 'Password must contain an uppercase letter')
     .regex(/[a-z]/, 'Password must contain a lowercase letter')
     .regex(/[0-9]/, 'Password must contain a number')
@@ -119,31 +121,24 @@ router.post(
       throw new AppError(401, 'Invalid credentials', 'INVALID_CREDENTIALS');
     }
 
-    const accessToken = signAccessToken({
-      id: String(user._id),
-      empId: user.empId,
-      role: user.role as Role,
-      tokenVersion: user.tokenVersion,
-    });
     const refresh = signRefreshToken({
       id: String(user._id),
       tokenVersion: user.tokenVersion,
     });
 
-    // Prune expired tokens & keep up to 10 active device sessions
-    const now = new Date();
-    const activeTokens = (user.refreshTokens || []).filter((t: { expiresAt: Date }) => t.expiresAt > now);
-    activeTokens.push({
-      jti: refresh.jti,
-      tokenHash: sha256Hex(refresh.token),
-      deviceLabel: req.body.deviceLabel || 'Android',
-      expiresAt: refresh.expiresAt,
-      createdAt: now,
+    const accessToken = signAccessToken({
+      sid: refresh.jti, id: String(user._id), empId: user.empId,
+      role: user.role, tokenVersion: user.tokenVersion,
     });
-
-    user.refreshTokens = activeTokens.slice(-10);
-    user.lastLoginAt = now;
-    await user.save();
+    const now = new Date();
+    const saved = await User.updateOne(
+      { _id: user._id, tokenVersion: user.tokenVersion, status: 'ACTIVE' },
+      { $set: { lastLoginAt: now }, $push: { refreshTokens: { $each: [{
+        jti: refresh.jti, sid: refresh.jti, tokenHash: sha256Hex(refresh.token),
+        deviceLabel: req.body.deviceLabel, expiresAt: refresh.expiresAt, createdAt: now,
+      }], $slice: -10 } } }
+    );
+    if (!saved.matchedCount) throw new AppError(401, 'Sign in again', 'SESSION_REVOKED');
 
     await logAudit({
       req,
@@ -170,7 +165,7 @@ router.post(
 
 router.post(
   '/refresh',
-  authRateLimiter,
+  refreshRateLimiter,
   validate(refreshSchema),
   asyncHandler(async (req, res) => {
     let payload;
@@ -186,16 +181,22 @@ router.post(
     }
 
     const incomingHash = sha256Hex(req.body.refreshToken);
-    const matchIndex = (user.refreshTokens || []).findIndex(
-      (t: { jti: string; tokenHash: string; expiresAt: Date }) =>
-        t.jti === payload.jti && t.tokenHash === incomingHash && t.expiresAt > new Date()
-    );
-
-    if (matchIndex === -1) {
-      // Possible refresh token reuse attack -> revoke all sessions for safety
-      user.tokenVersion += 1;
-      user.refreshTokens = [];
-      await user.save();
+    const entry = user.refreshTokens.find(t => t.jti === payload.jti && t.tokenHash === incomingHash);
+    const sid = entry?.sid || payload.jti;
+    const nextRefresh = signRefreshToken({ id: payload.sub, tokenVersion: payload.tokenVersion });
+    // The old token can be consumed by exactly one update, even across processes.
+    const rotated = await User.updateOne({
+      _id: user._id, status: 'ACTIVE', tokenVersion: payload.tokenVersion,
+      refreshTokens: { $elemMatch: { jti: payload.jti, tokenHash: incomingHash, expiresAt: { $gt: new Date() } } },
+    }, { $set: { 'refreshTokens.$': {
+      sid, jti: nextRefresh.jti, tokenHash: sha256Hex(nextRefresh.token),
+      expiresAt: nextRefresh.expiresAt, deviceLabel: req.body.deviceLabel, createdAt: new Date(),
+    } } });
+    if (!rotated.modifiedCount) {
+      await User.updateOne({ _id: user._id, tokenVersion: payload.tokenVersion },
+        { $inc: { tokenVersion: 1 }, $set: { refreshTokens: [] } });
+      disconnectUser(payload.sub);
+      await DeviceToken.updateMany({ userId: user._id }, { $set: { active: false } });
       await logAudit({
         req,
         actorId: String(user._id),
@@ -209,22 +210,8 @@ router.post(
       throw new AppError(401, 'Refresh token reuse detected. Please sign in again.', 'SESSION_REVOKED');
     }
 
-    // Rotate refresh token
-    user.refreshTokens.splice(matchIndex, 1);
-    const nextRefresh = signRefreshToken({
-      id: String(user._id),
-      tokenVersion: user.tokenVersion,
-    });
-    user.refreshTokens.push({
-      jti: nextRefresh.jti,
-      tokenHash: sha256Hex(nextRefresh.token),
-      deviceLabel: req.body.deviceLabel || 'Android',
-      expiresAt: nextRefresh.expiresAt,
-      createdAt: new Date(),
-    });
-    await user.save();
-
     const accessToken = signAccessToken({
+      sid,
       id: String(user._id),
       empId: user.empId,
       role: user.role as Role,
@@ -245,23 +232,13 @@ router.post(
   '/logout',
   authenticate,
   asyncHandler(async (req, res) => {
-    const refreshToken = typeof req.body?.refreshToken === 'string' ? req.body.refreshToken : null;
     const deviceToken = typeof req.body?.deviceToken === 'string' ? req.body.deviceToken : null;
+    await User.updateOne({ _id: req.user!.id }, { $pull: { refreshTokens: { sid: req.user!.sid } } });
+    disconnectUser(req.user!.id, req.user!.sid);
 
-    if (refreshToken) {
-      const hash = sha256Hex(refreshToken);
-      await User.updateOne(
-        { _id: req.user!.id },
-        { $pull: { refreshTokens: { tokenHash: hash } } }
-      );
-    }
-
-    if (deviceToken) {
-      await DeviceToken.updateOne(
-        { userId: req.user!.id, token: deviceToken },
-        { $set: { active: false } }
-      );
-    }
+    await DeviceToken.updateMany({ userId: req.user!.id,
+      $or: [{ sid: req.user!.sid }, ...(deviceToken ? [{ token: deviceToken }] : [])],
+    }, { $set: { active: false } });
 
     await logAudit({
       req,
@@ -283,6 +260,7 @@ router.post(
       { _id: req.user!.id },
       { $inc: { tokenVersion: 1 }, $set: { refreshTokens: [] } }
     );
+    disconnectUser(req.user!.id);
     await DeviceToken.updateMany({ userId: req.user!.id }, { $set: { active: false } });
     await logAudit({
       req,
@@ -350,6 +328,7 @@ router.post(
     });
     user.refreshTokens = [
       {
+        sid: nextRefresh.jti,
         jti: nextRefresh.jti,
         tokenHash: sha256Hex(nextRefresh.token),
         deviceLabel: 'PasswordChangeSession',
@@ -357,9 +336,16 @@ router.post(
         createdAt: new Date(),
       },
     ];
-    await user.save();
+    const changed = await User.updateOne(
+      { _id: user._id, status: 'ACTIVE', tokenVersion: req.user!.tokenVersion },
+      { $inc: { tokenVersion: 1 }, $set: { passwordHash: user.passwordHash, mustChangePassword: false,
+        passwordChangedAt: user.passwordChangedAt, refreshTokens: user.refreshTokens } });
+    if (!changed.matchedCount) throw new AppError(401, 'Sign in again', 'SESSION_REVOKED');
+    disconnectUser(req.user!.id);
+    await DeviceToken.updateMany({ userId: user._id }, { $set: { active: false } });
 
     const accessToken = signAccessToken({
+      sid: nextRefresh.jti,
       id: String(user._id),
       empId: user.empId,
       role: user.role as Role,
