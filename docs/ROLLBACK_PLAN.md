@@ -14,4 +14,6 @@ If authorization, recovery, ledger integrity or cost controls fail, stop new tra
 
 For an existing deployment, check [Worker rollback compatibility](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/) with the current SQLite migrations and bindings. After approval restore the last verified compatible Worker version, original schedules and routing. Worker rollback does not undo database or object writes. For a first deployment with no compatible version, keep ingress closed. Reconcile in an isolated restore before a separately reviewed cutover. Never drop live collections or delete attachments to match older code.
 
+Keep the scoped runtime identity during rollback. Never recover service by substituting atlasAdmin or widening network access. Verify access to encrypted offline keystore backups and separately protected passwords against the recorded certificate fingerprint before rollout.
+
 For Android, preserve pending work and the signing identity. Rebuild the last compatible source with a higher version code and the same certificate. Distribute privately after server validation. Do not uninstall devices carrying unsynced work. Verify login, revocation, reconnect, task counts, single awards, downloads and pushes on both roles before reopening.
