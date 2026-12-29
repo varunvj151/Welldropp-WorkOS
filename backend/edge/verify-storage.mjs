@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { parse } from 'dotenv';
+import { require as loadTs } from 'tsx/cjs/api';
+const { readStorageBody } = loadTs('../src/config/storageBody.ts', import.meta.url);
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
@@ -31,16 +33,22 @@ try {
   for (const url of [endpoint + '/' + Bucket + '/' + Key,
     endpoint.replace(/s3$/, 'object/public/') + Bucket + '/' + Key]) {
     const response = await get(url);
+    console.log('Unsigned status', response.status);
     await response.body?.cancel();
     if (![400, 401, 403, 404].includes(response.status)) throw Error();
   }
   stage = 'signed download';
-  const signed = await getSignedUrl(client, new GetObjectCommand(target), { expiresIn: 10 });
+  // Match the API lifetime and allow for clock skew between the host and storage.
+  const expiresIn = 60;
+  const signed = await getSignedUrl(client, new GetObjectCommand(target), { expiresIn });
   const download = await get(signed);
-  if (!download.ok || await download.text() !== body) throw Error();
+  console.log('Signed status', download.status, 'length', download.headers.get('content-length'),
+    'clock difference (seconds)', Math.round((Date.parse(download.headers.get('date')) - Date.now()) / 1000));
+  if ((await readStorageBody(download, body.length, 1024)).toString() !== body) throw Error();
   stage = 'expiry';
-  await new Promise(resolve => setTimeout(resolve, 12000));
+  await new Promise(resolve => setTimeout(resolve, (expiresIn + 3) * 1000));
   const expired = await get(signed);
+  console.log('Expired status', expired.status);
   await expired.body?.cancel();
   if (![400, 401, 403].includes(expired.status)) throw Error();
   console.log('Upload, anonymous denial, signed content and expiry passed.');

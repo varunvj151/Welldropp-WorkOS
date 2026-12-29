@@ -3,6 +3,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import fs from 'fs/promises';
 import path from 'path';
 import { env } from './env';
+import { readStorageBody } from './storageBody';
 import { AppError } from '../middleware/errorHandler';
 
 let s3Client: S3Client | null = null;
@@ -68,12 +69,7 @@ export async function readStoredFile(id: string, provider: Provider, expectedSiz
   const options = { redirect: process.env.WORKOS_EDGE ? 'manual' : 'error',
     credentials: 'omit', signal: AbortSignal.timeout(30000) } as const;
   const response = await fetch(target, options);
-  if (!response.ok || response.redirected || !response.body ||
-      Number(response.headers.get('content-length')) !== expectedSize) {
-    await response.body?.cancel();
-    throw new AppError(503, 'Evidence unavailable', 'STORAGE_UNAVAILABLE');
-  }
-  return Buffer.from(await response.arrayBuffer());
+  return readStorageBody(response, expectedSize, env.MAX_UPLOAD_SIZE_MB * 1024 * 1024);
 }
 
 export async function removeStoredFile(id: string, provider: Provider) {
