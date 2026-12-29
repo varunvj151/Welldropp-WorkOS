@@ -2,7 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID, randomBytes, generateKeyPairSync, verify } from 'node:crypto';
 import { resolve } from 'node:path';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
@@ -130,6 +130,34 @@ async function socket(token) {
   await ready;
   return ws;
 }
+test('enforces every protected and administrator route through the Worker',async()=>{
+  const employee = await login('WORKER');
+  let protectedCount=0, adminCount=0;
+  for (const mod of readdirSync('../src/modules')) {
+    const dir = '../src/modules/'+mod;
+    for (const file of readdirSync(dir).filter(f=>f.endsWith('.routes.ts'))) {
+      for (const route of readFileSync(dir+'/'+file,'utf8').split('router.').slice(1)) {
+        const match = /^(get|post|patch|put|delete)\(\s*'([^']+)'/.exec(route);
+        if (!match) continue;
+        const [,verb,raw]=match;
+        if (mod==='auth' && ['/login','/refresh'].includes(raw)) continue;
+        const path='/api/v1/'+mod+raw.replace(/:[a-zA-Z]+\??/g,employee.user.id);
+        const method=verb.toUpperCase();
+        const guest=await request(path,{method});
+        assert.equal(guest.status,401,method+' '+path);
+        await guest.text();
+        protectedCount++;
+        if (route.split('asyncHandler')[0].includes('requireAdmin')) {
+          const response=await request(path,{method,headers:{Authorization:'Bearer '+employee.accessToken}});
+          assert.equal(response.status,403,method+' '+path);
+          await response.text();
+          adminCount++;
+        }
+      }
+    }
+  }
+  assert.deepEqual([protectedCount,adminCount],[96,43]);
+});
 test('Worker assignment, protected events, transactional review and single-session logout',async t=>{
   const admin = await login('ADMIN'), worker = await login('WORKER');
   const a = await socket(admin.accessToken), b = await socket(worker.accessToken);
@@ -146,8 +174,12 @@ test('Worker assignment, protected events, transactional review and single-sessi
   const id = (await created.json()).data.id;
   const submit = {summary:'Synthetic submission',idempotencyKey:randomUUID()};
   const path = 'tasks/'+id;
-  assert.equal((await post(path+'/submit',submit,worker.accessToken)).status,201);
-  assert.equal((await post(path+'/review',{decision:'APPROVE',qualityRating:'EXCELLENT'},admin.accessToken)).status,200);
+  const submissions=await Promise.all(Array.from({length:3},()=>post(path+'/submit',submit,worker.accessToken)));
+  assert.deepEqual(submissions.map(r=>r.status).sort(),[200,200,201]);
+  assert.equal(await db.collection('task_submissions').countDocuments({status:'PENDING_REVIEW'}),1);
+  const review=()=>post(path+'/review',{decision:'APPROVE',qualityRating:'EXCELLENT'},admin.accessToken);
+  const reviews=await Promise.all([review(),review()]);
+  assert.deepEqual(reviews.map(r=>r.status).sort(),[200,409]);
   assert.equal(await db.collection('score_ledger').countDocuments({earnedPoints:55}),1);
   assert.ok(events.some(e=>e.event==='task:assigned' && e.payload.taskId===id));
   assert.ok(!events.some(e=>e.event==='task:submitted'));
