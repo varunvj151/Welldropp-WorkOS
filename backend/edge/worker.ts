@@ -19,7 +19,8 @@ const server = createServer(createApp());
 server.listen(8080);
 const failure = (status: number, code: string) => Response.json({
   success:false, error:{code,message:'Request could not be completed'}
-}, {status,headers:{'cache-control':'no-store'}});
+}, {status,headers:{'cache-control':'no-store','x-content-type-options':'nosniff',
+  'strict-transport-security':'max-age=31536000'}});
 const unavailable = () => failure(503,'DEPENDENCY_UNAVAILABLE');
 const test = process.env.NODE_ENV === 'test';
 
@@ -134,7 +135,9 @@ export default {
     if (url.protocol !== 'https:') return failure(400,'HTTPS_REQUIRED');
     const origin = request.headers.get('Origin');
     if (origin && !corsOrigins.includes(origin) && origin !== url.origin) return failure(403,'CORS_DENIED');
-    if (url.pathname === '/live') return Response.json({running:true});
+    if (url.pathname === '/live') return Response.json({running:true},{headers:{
+      'cache-control':'no-store','x-content-type-options':'nosniff','strict-transport-security':'max-age=31536000'
+    }});
     if (!url.pathname.startsWith('/api/v1/') && !['/health','/realtime'].includes(url.pathname)) return failure(404,'NOT_FOUND');
     if (url.pathname === '/realtime' && url.search) return failure(400,'INVALID_QUERY');
     if (!test && (!isFirebaseReady() || process.env.ATLAS_NETWORK_VERIFIED !== 'restricted-egress-v1')) return unavailable();
@@ -161,7 +164,13 @@ export default {
       headers.set('X-Forwarded-For',ip);
       headers.set('X-Forwarded-Proto','https');
       const shard = bindings.WORKOS.getByName(shards[key[0] % shards.length]);
-      return await shard.fetch(new Request(request,{headers}));
+      const signal = AbortSignal.timeout(60000);
+      try {
+        return await shard.fetch(new Request(request,{headers,signal}));
+      } catch (error) {
+        if (signal.aborted) return failure(504,'REQUEST_TIMEOUT');
+        throw error;
+      }
     } catch { console.error({event:'request_unavailable'}); return unavailable(); }
   },
   async scheduled(event, bindings) {

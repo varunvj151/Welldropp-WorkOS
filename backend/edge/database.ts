@@ -1,6 +1,7 @@
 import mongoose, { ClientSession, Connection } from 'mongoose';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { env } from '../src/config/env';
+import { requireApplicationRole } from '../src/config/runtimeAccess';
 import type { Event } from './events';
 
 export const scope = new AsyncLocalStorage<{ db: Connection; publish: (e: Event) => void }>();
@@ -32,6 +33,7 @@ export class Pool {
         maxIdleTimeMS: 60000
       });
       const hello = await db.db!.admin().command({ hello: 1 });
+      if (!test) requireApplicationRole(await db.db!.admin().command({connectionStatus: 1}));
       if (!hello.setName || !hello.logicalSessionTimeoutMinutes) throw Error('Replica set required');
       for (const base of Object.values(mongoose.models)) db.model(base.modelName, base.schema);
       return db;

@@ -83,7 +83,11 @@ before(async () => {
 });
 after(async () => { await mf?.dispose(); await db?.destroy(); await rs?.stop(); });
 test('liveness, TLS, origin and credential-free URL guards', async () => {
-  assert.equal((await request('/live')).status,200);
+  const live = await request('/live');
+  assert.equal(live.status,200);
+  assert.equal(live.headers.get('cache-control'),'no-store');
+  assert.equal(live.headers.get('x-content-type-options'),'nosniff');
+  assert.equal((await request('/api/v1/tasks',{method:'POST',body:'x'.repeat(1048577)})).status,413);
   assert.equal((await mf.dispatchFetch('http://example.invalid/live')).status,400);
   assert.equal((await request('/health',{headers:{Origin:'https://other.invalid'}})).status,403);
   assert.equal((await request('/realtime?token=denied')).status,400);
