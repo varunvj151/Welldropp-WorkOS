@@ -1,15 +1,15 @@
 # Migration verification · 29 December 2026
 
-**94 passed, zero failed in the final local suites. Production acceptance is BLOCKED.** The backend and Worker suites were rerun after the storage fix. Mobile results are from the last unchanged mobile revision. The count is by test case. Checks within one test are not counted separately.
+**95 passed, zero failed in the final local suites. Production acceptance is BLOCKED.** All three suites were rerun after the startup and transport changes. The count is by test case. Checks within one test are not counted separately.
 
 | Check | Before editing | Migration branch |
 |---|---|---|
 | Backend and mobile TypeScript | Passed | Passed |
 | Backend production TypeScript build | Passed | Passed |
-| Backend Vitest | 50 passed | 54 passed |
+| Backend Vitest | 50 passed | 55 passed |
 | Expo Jest | 26 passed | 30 passed |
 | Local Worker with Durable Objects | Absent | 10 passed |
-| Wrangler types, edge TypeScript, production bundling and deploy dry run | Absent | Passed. Bundle measured 3,978,585 bytes and 1,138,396 gzip bytes |
+| Wrangler types, edge TypeScript, production bundling and deploy dry run | Absent | Passed. Bundle measured 3,978,642 bytes and 1,138,403 gzip bytes |
 | npm audit | Runtime dependencies reported zero known advisories | Backend including development tools and mobile runtime reported zero known advisories |
 | Android production build, signature and installation | Unavailable | BLOCKED by live backend and release signing requirements. ADB returned no devices |
 
@@ -18,6 +18,8 @@ The rerun at the source changes in 88bcdb5 and 13f322e covers missing, excessive
 After reconnecting to varun, the Worker typecheck, dry run and all 10 Worker tests passed again with the dedicated storage settings. Read-only metadata showed one private bucket with no bucket-specific size or MIME restrictions, object RLS enabled and no object or bucket policies. No objects or pending multipart uploads were present. The direct Node S3 check used random synthetic bytes. A ten-second test link expired early with storage about 12 seconds ahead of the host. The verifier now uses the API lifetime of 60 seconds. The provider also omitted Content-Length, prompting a bounded streaming fix shared by the verifier and API.
 
 The live rerun passed. Upload succeeded. Anonymous S3 and public object requests returned 403 and 400. Signed GET returned 200 and exactly matched the test content. Reusing that URL after 63 seconds returned 400. DELETE followed by HEAD returned absence (404). A separate metadata query confirmed zero objects and zero unfinished multipart uploads. Only the direct storage path was tested live. Hosted ownership checks, interrupted transfers, quota exhaustion and recovery remain pending.
+
+Production fallback checks covered the network interlock and Compose configuration with synthetic values. The Docker engine was offline, so no image or container was tested. The APK verifier rejected an old debug APK. The release command rejected missing endpoints before opening the signing key. All three old APKs are code 1, version 1.0.0, signed with Android Debug. No release lint, signed APK verification, hosted integration or device acceptance ran.
 
 See [reproduction commands](CLOUDFLARE_DEPLOYMENT.md). Windows, Node 24.14.1, Wrangler 4.177.0, Miniflare 5.20261217.1, workerd 1.20261217.1, local single-member MongoDB 8.3.16 replica sets. The local Worker simulator used compatibility date 2026-12-17, the installed runtime date. Deployment config targets 2026-12-29. Local runtimes cannot certify the hosted date, resource limits, Atlas 8.0, TLS or actual provider behavior.
 

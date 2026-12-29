@@ -17,3 +17,13 @@ For an existing deployment, check [Worker rollback compatibility](https://develo
 Keep the scoped runtime identity during rollback. Never recover service by substituting atlasAdmin or widening network access. Verify access to encrypted offline keystore backups and separately protected passwords against the recorded certificate fingerprint before rollout.
 
 For Android, preserve pending work and the signing identity. Rebuild the last compatible source with a higher version code and the same certificate. Distribute privately after server validation. Do not uninstall devices carrying unsynced work. Verify login, revocation, reconnect, task counts, single awards, downloads and pushes on both roles before reopening.
+
+## First release identity
+
+The private PKCS12, public certificate and Windows user-bound DPAPI password are in %LOCALAPPDATA%\WellDropp-WorkOS-signing outside Git. Alias workos-release. Certificate SHA-256 is 1FE1B22D64437C26BBBD6A5EE570A006832BA34C27EE1553DBFA140EDBA1B63C. This is the signing certificate fingerprint only.
+
+Before changing Windows profiles or distributing any release, connect protected offline media. From the repository root run the following in Windows PowerShell, replacing E with the correct offline drive letter.
+
+    powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\deploy\android\Backup-Key.ps1 -Destination E:\workos-release-backup.p12
+
+Use a unique long password at the interactive keytool prompt. Store it separately in an organization password manager. Confirm PrivateKeyEntry and compare the SHA-256 fingerprint ignoring colons. Verify restoration on an isolated machine, preserve a second encrypted copy and never commit or share the key. Backup is pending. The DPAPI file alone cannot restore a lost Windows profile. Existing debug installations require a controlled transition after pending data sync. They cannot accept this new signer as an in-place update.
