@@ -1,19 +1,23 @@
 import { useEffect, useRef } from 'react';
 import { io, Socket } from 'socket.io-client';
+import { WorkerSocket } from './workerSocket';
+import { workerOrigin } from '../../endpoints';
 import { getAccessToken } from './authStorage';
 import { session } from './session';
 import { SOCKET_BASE_URL, refreshAccessToken } from './api';
 
 type SocketHandler = (payload: any) => void;
 
-let socket: Socket | null = null;
+type Transport = Socket | WorkerSocket;
+let socket: Transport | null = null;
+let socketOwner: ReturnType<typeof session> | undefined;
 const listenerRegistry = new Map<string, Set<SocketHandler>>();
 
-function attachHandler(target: Socket, event: string, handler: SocketHandler) {
+function attachHandler(target: Transport, event: string, handler: SocketHandler) {
   target.on(event, handler);
 }
 
-function attachAllRegistered(target: Socket) {
+function attachAllRegistered(target: Transport) {
   for (const [event, handlers] of listenerRegistry.entries()) {
     for (const handler of handlers) {
       target.off(event, handler);
@@ -60,17 +64,24 @@ export function useSocketEvents(events: string[], handler: SocketHandler): void 
   }, [eventsKey]);
 }
 
-export async function connectSocket(): Promise<Socket | null> {
+export async function connectSocket(): Promise<Transport | null> {
   const captured = session();
   const token = await getAccessToken();
   if (!token || captured !== session()) return null;
 
-  if (socket && socket.connected) {
+  if (socket && socketOwner === captured && socket.connected) {
     attachAllRegistered(socket);
     return socket;
   }
 
   socket?.disconnect();
+  socketOwner = captured;
+  if (SOCKET_BASE_URL === workerOrigin) {
+    socket = new WorkerSocket(workerOrigin);
+    attachAllRegistered(socket);
+    return socket;
+  }
+  if (!__DEV__) throw Error('Unverified realtime transport');
   socket = io(SOCKET_BASE_URL, {
     auth: done => { void getAccessToken().then(current => done({ token: captured === session() ? current : null })); },
     transports: ['websocket', 'polling'],
@@ -111,7 +122,7 @@ export async function connectSocket(): Promise<Socket | null> {
   return socket;
 }
 
-export function getSocket(): Socket | null {
+export function getSocket(): Transport | null {
   return socket;
 }
 

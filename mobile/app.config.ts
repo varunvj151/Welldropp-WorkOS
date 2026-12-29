@@ -17,14 +17,15 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: 'WellDropp WorkOS',
   slug: 'welldropp-workos',
-  version: '1.0.0',
+  version: '1.0.1',
   orientation: 'portrait',
   scheme: 'welldroppworkos',
   userInterfaceStyle: 'automatic',
   icon: './assets/icon.png',
   android: {
     package: 'com.welldropp.workos',
-    versionCode: 1,
+    versionCode: 2,
+    blockedPermissions: ['android.permission.RECORD_AUDIO', 'android.permission.SYSTEM_ALERT_WINDOW'],
     allowBackup: false,
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
@@ -79,8 +80,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     typedRoutes: false,
   },
   extra: {
-    apiUrl: process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:5000/api/v1',
-    socketUrl: process.env.EXPO_PUBLIC_SOCKET_URL || 'http://10.0.2.2:5000',
+    apiUrl: process.env.EXPO_PUBLIC_API_URL,
+    socketUrl: process.env.EXPO_PUBLIC_SOCKET_URL,
     fcmConfigured: hasGoogleServices,
     eas: {
       projectId: process.env.EXPO_PUBLIC_EAS_PROJECT_ID || '',

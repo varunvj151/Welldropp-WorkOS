@@ -1,7 +1,8 @@
-// Shared by Expo config evaluation and the bundled app. Restrict this release channel to the approved host family.
+// Intended account and Worker only. This constant does not configure a live URL.
+const workerOrigin = 'https://welldropp-workos-api.varunvj151.workers.dev';
 function validateEndpoints(api, socket) {
-  if (!/^https:\/\/[a-z0-9][a-z0-9-]*\.onrender\.com$/.test(socket) || api !== socket + '/api/v1') {
-    throw new Error('Release requires matching public HTTPS Render endpoints');
+  if (socket !== workerOrigin || api !== workerOrigin + '/api/v1') {
+    throw new Error('Release requires matching WorkOS Worker endpoints');
   }
 }
-module.exports = { validateEndpoints };
+module.exports = { validateEndpoints, workerOrigin };

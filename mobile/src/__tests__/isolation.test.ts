@@ -6,7 +6,8 @@ import { clearTokens, getAccessToken, getRefreshToken, saveTokens } from '../ser
 import { setSessionOwner } from '../services/session';
 import { cacheData, getCachedData, getOfflineQueue, enqueueMutation, flushOfflineQueue } from '../services/offlineQueue';
 import { connectSocket, disconnectSocket } from '../services/socket';
-import { validateEndpoints } from '../../endpoints';
+import { validateEndpoints, workerOrigin } from '../../endpoints';
+import { WorkerSocket } from '../services/workerSocket';
 
 jest.mock('expo/fetch', () => ({fetch:jest.fn()}));
 jest.mock('expo-constants', () => ({expoConfig:{extra:{}}}));
@@ -131,11 +132,49 @@ it('accepts trusted opaque evidence references',async()=>{
   expect((await downloadAttachment('/files/download/012345678901234567890abc')).byteLength).toBe(2);
 });
 it('rejects insecure release hosts and mixed origins',()=>{
-  const origin='https://synthetic.onrender.com';
+  const origin=workerOrigin;
+  for (const host of ['https://synthetic.onrender.com',origin+'.invalid','https://other.varunvj151.workers.dev'])
+    expect(()=>validateEndpoints(host+'/api/v1',host)).toThrow();
   expect(()=>validateEndpoints(origin+'/api/v1',origin)).not.toThrow();
   for (const host of ['http://localhost','https://10.0.2.2','https://192.168.0.10','http://synthetic.onrender.com','https://synthetic.onrender.com@other.invalid'])
     expect(()=>validateEndpoints(host+'/api/v1',host)).toThrow();
   expect(()=>validateEndpoints(origin+'/api/v1','https://other.onrender.com')).toThrow();
+});
+it('uses WSS, deduplicates events, reconnects with rotated tokens and ignores a prior session',async()=>{
+  jest.useFakeTimers();
+  const original = global.WebSocket;
+  const created: any[] = [];
+  global.WebSocket = jest.fn((url:string)=>{
+    const client={url,send:jest.fn(),close:jest.fn()};
+    created.push(client);
+    return client;
+  }) as any;
+  const client = new WorkerSocket(workerOrigin);
+  try {
+    const task=jest.fn(), sync=jest.fn();
+    client.on('task:updated',task);
+    client.on('sync:required',sync);
+    await jest.advanceTimersByTimeAsync(1);
+    const [a]=created;
+    expect(a.url).toBe(workerOrigin.replace('https:', 'wss:')+'/realtime');
+    a.onopen();
+    expect(JSON.parse(a.send.mock.calls[0][0]).token==='first-access').toBe(true);
+    const frame=(event:string,nonce:string)=>({data:JSON.stringify({event,nonce,payload:{}})});
+    a.onmessage(frame('sync:required','1'));
+    a.onmessage(frame('task:updated','2'));
+    a.onmessage(frame('task:updated','2'));
+    await saveTokens('rotated','next');
+    a.onclose({code:1006});
+    await jest.advanceTimersByTimeAsync(2100);
+    const b=created[1];
+    b.onopen();
+    expect(JSON.parse(b.send.mock.calls[0][0]).token==='rotated').toBe(true);
+    b.onmessage(frame('sync:required','3'));
+    await login('second');
+    b.onmessage(frame('task:updated','4'));
+    expect(task).toHaveBeenCalledTimes(1);
+    expect(sync).toHaveBeenCalledTimes(2);
+  } finally { client.disconnect(); global.WebSocket=original; }
 });
 it('uses new credentials on reconnect and rejects callbacks from the prior user',async()=>{
   const sock={on:jest.fn(),off:jest.fn(),disconnect:jest.fn()};
