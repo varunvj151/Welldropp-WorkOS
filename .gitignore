@@ -6,6 +6,8 @@ node_modules/
 # Builds
 dist/
 build/output/*.apk
+build/output/*.apk.json
+build/output/*.apk.sha256
 !build/output/.gitkeep
 *.tsbuildinfo
 
