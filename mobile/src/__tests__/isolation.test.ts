@@ -194,6 +194,10 @@ it('removes the generated release debug signer and fails closed on template drif
   const guarded = secureGradle(source);
   expect(guarded).toContain('release { signingConfig null');
   expect(guarded).toContain('preReleaseBuild');
+    expect(guarded).toContain('System.getenv("WORKOS_RELEASE_STORE")');
+    expect(guarded).toContain('store.canonicalFile.toPath().startsWith(repo)');
+    expect(guarded).toContain('signing.name != "workosRelease"');
+    expect(guarded).toContain('equalsIgnoreCase("androiddebugkey")');
   expect(secureGradle(guarded)).toBe(guarded);
   expect(()=>secureGradle('unknown')).toThrow();
 });

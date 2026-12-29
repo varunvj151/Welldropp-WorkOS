@@ -5,11 +5,30 @@ function secureGradle(source) {
   const release = /(buildTypes\s*\{[\s\S]*?\brelease\s*\{[^{}]*?)signingConfig\s+signingConfigs\.debug/;
   if (!release.test(source)) throw new Error('Review Android release signing before regenerating');
   return source.replace(release, '$1signingConfig null') + '\n' + marker + '\n' +
+    `
+def workosStore = System.getenv("WORKOS_RELEASE_STORE")
+if (workosStore) {
+    def store = new File(workosStore)
+    def repo = rootProject.projectDir.parentFile.parentFile.canonicalFile.toPath()
+    if (!store.absolute || !store.isFile() || store.canonicalFile.toPath().startsWith(repo)) {
+        throw new GradleException("Use an absolute keystore path outside this checkout")
+    }
+    def releaseIdentity = android.signingConfigs.create("workosRelease") {
+        storeFile = store
+        storePassword = System.getenv("WORKOS_STORE_PASSWORD")
+        keyAlias = System.getenv("WORKOS_KEY_ALIAS")
+        keyPassword = System.getenv("WORKOS_KEY_PASSWORD")
+    }
+    android.buildTypes.release.signingConfig = releaseIdentity
+}
+` +
     'tasks.configureEach { task ->\n' +
     '    if (task.name == "preReleaseBuild") {\n' +
     '        task.doFirst {\n' +
     '            def signing = android.buildTypes.release.signingConfig\n' +
-    '            if (!signing || signing.name == "debug" || signing.storeFile?.name == "debug.keystore") {\n' +
+    '            if (!signing || signing.name != "workosRelease" || !signing.storeFile?.isFile() ||\n' +
+    '                signing.storeFile.name.equalsIgnoreCase("debug.keystore") || !signing.storePassword ||\n' +
+    '                !signing.keyPassword || !signing.keyAlias || signing.keyAlias.equalsIgnoreCase("androiddebugkey")) {\n' +
     '                throw new GradleException("A dedicated WorkOS release signing configuration is required")\n' +
     '            }\n' +
     '        }\n' +
