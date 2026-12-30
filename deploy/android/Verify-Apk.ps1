@@ -13,7 +13,7 @@ if ($signers.Count -ne 1 -or $signers[0] -ne "Signer #1 certificate SHA-256 dige
 }
 $badging = & "$Tools\aapt.exe" dump badging $file.FullName
 if ($LASTEXITCODE -ne 0 -or $badging[0] -cnotmatch "^package: name='com\.welldropp\.workos' versionCode='2' versionName='1\.0\.1'" -or
-    $badging -match 'application-debuggable|android.permission.(SYSTEM_ALERT_WINDOW|RECORD_AUDIO)') {
+    $badging -match 'application-debuggable|android\.permission\.(SYSTEM_ALERT_WINDOW|RECORD_AUDIO|CAMERA|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE)') {
   throw 'Unexpected package, version or Android permissions'
 }
 $manifest = & "$Tools\aapt.exe" dump xmltree $file.FullName AndroidManifest.xml
@@ -21,6 +21,20 @@ if ($LASTEXITCODE -ne 0) { throw 'Manifest inspection failed' }
 foreach ($name in 'usesCleartextTraffic','allowBackup') {
   if (!($manifest -match "android:$name\(.*\)=\(type 0x12\)0x0$")) { throw "Expected disabled $name" }
 }
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$origin = node -p "require(process.argv[1]).releaseOrigin" "$PSScriptRoot\..\..\mobile\endpoints.js"
+if ($LASTEXITCODE -ne 0 -or !$origin -or $origin -cnotmatch '^https://[a-z0-9.-]+$') { throw 'Invalid release origin' }
+$archive = [IO.Compression.ZipFile]::OpenRead($file.FullName)
+try {
+  if ($archive.Entries.FullName -match '(^|/)(\.env($|\.)|.*\.(p12|pem|jks|keystore|pfx)$|.*firebase-adminsdk.*\.json$)') {
+    throw 'Private configuration file in APK'
+  }
+  $bundle = $archive.GetEntry('assets/index.android.bundle')
+  if (!$bundle -or $bundle.Length -gt 64MB) { throw 'Missing or oversized Android bundle' }
+  $reader = [IO.StreamReader]::new($bundle.Open(), [Text.Encoding]::GetEncoding(28591), $false)
+  try { $payload = $reader.ReadToEnd() } finally { $reader.Dispose() }
+  & "$PSScriptRoot\Verify-Bundle.ps1" -Payload $payload -Origin $origin
+} finally { $archive.Dispose() }
 [pscustomobject]@{
   File = $file.FullName
   Bytes = $file.Length

@@ -6,6 +6,11 @@ function secureGradle(source) {
   if (!release.test(source)) throw new Error('Review Android release signing before regenerating');
   return source.replace(release, '$1signingConfig null') + '\n' + marker + '\n' +
     `
+// Keep generated C++ paths below the Windows SDK Ninja limit. CMake needs
+// enough space for the shortened directory hash plus the object basename.
+if (System.getProperty("os.name").startsWith("Windows")) {
+    android { defaultConfig { externalNativeBuild { cmake { arguments "-DCMAKE_OBJECT_PATH_MAX=250" } } } }
+}
 def workosStore = System.getenv("WORKOS_RELEASE_STORE")
 if (workosStore) {
     def store = new File(workosStore)
