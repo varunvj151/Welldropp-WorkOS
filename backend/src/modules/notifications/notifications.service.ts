@@ -131,7 +131,7 @@ export async function dispatchNotification(input: DispatchNotificationInput): Pr
   });
 
   // Check user notification preferences before dispatching FCM
-  const user = await User.findById(input.userId).select('status notificationPrefs').lean();
+  const user = await User.findById(input.userId).select('status notificationPrefs +refreshTokens').lean();
   if (!user || user.status !== 'ACTIVE') {
     return notification;
   }
@@ -141,7 +141,8 @@ export async function dispatchNotification(input: DispatchNotificationInput): Pr
     return notification;
   }
 
-  const tokens = await DeviceToken.find({ userId: input.userId, active: true }).lean();
+  const sessions = user.refreshTokens.filter(t => t.sid && t.expiresAt > new Date()).map(t => t.sid!);
+  const tokens = await DeviceToken.find({ userId: input.userId, active: true, sid: { $in: sessions } }).lean();
   if (!tokens.length) {
     return notification;
   }
@@ -154,14 +155,15 @@ export async function dispatchNotification(input: DispatchNotificationInput): Pr
       const response = await messaging.sendEachForMulticast({
         tokens: fcmTokens,
         notification: {
-          title: input.title,
-          body: input.body,
+          title: 'WellDropp WorkOS',
+          body: 'Open the app to view your update.',
         },
         data: {
           ...dataPayload,
+          recipientId: input.userId,
           notificationId: String(notification._id),
-          title: input.title,
-          body: input.body,
+          title: 'WellDropp WorkOS',
+          body: 'Open the app to view your update.',
         },
         android: {
           priority: priority === 'HIGH' ? 'high' : 'normal',
@@ -183,8 +185,7 @@ export async function dispatchNotification(input: DispatchNotificationInput): Pr
           const code = resp.error?.code || '';
           if (
             code === 'messaging/registration-token-not-registered' ||
-            code === 'messaging/invalid-registration-token' ||
-            code === 'messaging/invalid-argument'
+            code === 'messaging/invalid-registration-token'
           ) {
             invalidTokens.push(fcmTokens[idx]);
           }
@@ -193,7 +194,7 @@ export async function dispatchNotification(input: DispatchNotificationInput): Pr
 
       if (invalidTokens.length) {
         await DeviceToken.updateMany(
-          { token: { $in: invalidTokens } },
+          { userId: input.userId, sid: { $in: sessions }, token: { $in: invalidTokens } },
           { $set: { active: false } }
         );
         logger.info('Deactivated invalid FCM tokens', { count: invalidTokens.length });
@@ -205,13 +206,13 @@ export async function dispatchNotification(input: DispatchNotificationInput): Pr
         });
         notification.pushSent = true;
       } else if (response.failureCount > 0) {
-        const firstErr = response.responses.find((r: { success: boolean; error?: { message?: string } }) => !r.success)?.error?.message || 'Push delivery failed';
+        const firstErr = 'Push delivery failed';
         await Notification.findByIdAndUpdate(notification._id, {
           $set: { pushError: firstErr },
         });
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = 'Push delivery failed';
       logger.error('FCM multicast error', { userId: input.userId, error: msg });
       await Notification.findByIdAndUpdate(notification._id, {
         $set: { pushError: msg },
@@ -232,7 +233,7 @@ export async function dispatchToUsers(
   input: Omit<DispatchNotificationInput, 'userId'>
 ): Promise<void> {
   const uniqueIds = Array.from(new Set(userIds.map(String).filter(Boolean)));
-  await Promise.allSettled(
+  const results = await Promise.allSettled(
     uniqueIds.map((userId) =>
       dispatchNotification({
         ...input,
@@ -241,6 +242,7 @@ export async function dispatchToUsers(
       })
     )
   );
+  if (input.dedupeKey && results.some(r => r.status === 'rejected')) throw new Error('Inbox persistence failed');
 }
 
 export async function dispatchToAdmins(

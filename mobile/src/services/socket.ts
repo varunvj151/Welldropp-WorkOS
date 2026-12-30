@@ -1,18 +1,23 @@
 import { useEffect, useRef } from 'react';
 import { io, Socket } from 'socket.io-client';
+import { WorkerSocket } from './workerSocket';
+import { fixedOrigin, workerOrigin } from '../../endpoints';
 import { getAccessToken } from './authStorage';
-import { SOCKET_BASE_URL } from './api';
+import { session } from './session';
+import { SOCKET_BASE_URL, apiRequest } from './api';
 
 type SocketHandler = (payload: any) => void;
 
-let socket: Socket | null = null;
+type Transport = Socket | WorkerSocket;
+let socket: Transport | null = null;
+let socketOwner: ReturnType<typeof session> | undefined;
 const listenerRegistry = new Map<string, Set<SocketHandler>>();
 
-function attachHandler(target: Socket, event: string, handler: SocketHandler) {
+function attachHandler(target: Transport, event: string, handler: SocketHandler) {
   target.on(event, handler);
 }
 
-function attachAllRegistered(target: Socket) {
+function attachAllRegistered(target: Transport) {
   for (const [event, handlers] of listenerRegistry.entries()) {
     for (const handler of handlers) {
       target.off(event, handler);
@@ -51,6 +56,7 @@ export function useSocketEvents(events: string[], handler: SocketHandler): void 
   useEffect(() => {
     const stable: SocketHandler = (payload) => handlerRef.current(payload);
     const list = eventsKey.split('|').filter(Boolean);
+    list.push('sync:required');
     const unsubs = list.map((ev) => subscribeSocketEvent(ev, stable));
     return () => {
       unsubs.forEach((fn) => fn());
@@ -58,18 +64,26 @@ export function useSocketEvents(events: string[], handler: SocketHandler): void 
   }, [eventsKey]);
 }
 
-export async function connectSocket(): Promise<Socket | null> {
+export async function connectSocket(): Promise<Transport | null> {
+  const captured = session();
   const token = await getAccessToken();
-  if (!token) return null;
+  if (!token || captured !== session()) return null;
 
-  if (socket && socket.connected) {
+  if (socket && socketOwner === captured && socket.connected) {
     attachAllRegistered(socket);
     return socket;
   }
 
   socket?.disconnect();
+  socketOwner = captured;
+  if (SOCKET_BASE_URL === workerOrigin) {
+    socket = new WorkerSocket(workerOrigin);
+    attachAllRegistered(socket);
+    return socket;
+  }
+  if (!__DEV__ && (!fixedOrigin || SOCKET_BASE_URL !== fixedOrigin)) throw Error('Unverified realtime transport');
   socket = io(SOCKET_BASE_URL, {
-    auth: { token },
+    auth: done => { void getAccessToken().then(current => done({ token: captured === session() ? current : null })); },
     transports: ['websocket', 'polling'],
     reconnection: true,
     reconnectionAttempts: Infinity,
@@ -77,15 +91,39 @@ export async function connectSocket(): Promise<Socket | null> {
     reconnectionDelayMax: 8000,
   });
 
-  attachAllRegistered(socket);
-  socket.on('connect', () => {
-    if (socket) attachAllRegistered(socket);
+  const client = socket;
+  let recovering = false;
+  const recover = async () => {
+    if (recovering || client !== socket || captured !== session()) return;
+    recovering = true;
+    try {
+      await apiRequest('/auth/me');
+      if (client === socket && captured === session()) client.connect();
+    } catch {
+      if (client === socket && captured === session() && await getAccessToken())
+        setTimeout(() => void recover(), 8000);
+    } finally { recovering = false; }
+  };
+  attachAllRegistered(client);
+  let connectedOnce = false;
+  client.on('connect', () => {
+    attachAllRegistered(client);
+    if (connectedOnce) {
+      for (const fn of listenerRegistry.get('sync:required') || []) fn({});
+    }
+    connectedOnce = true;
+  });
+  client.on('connect_error', err => {
+    if (['INVALID_TOKEN', 'SESSION_INVALID'].includes(err.message)) void recover();
+  });
+  client.on('disconnect', reason => {
+    if (reason === 'io server disconnect') void recover();
   });
 
   return socket;
 }
 
-export function getSocket(): Socket | null {
+export function getSocket(): Transport | null {
   return socket;
 }
 

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { authenticate, requirePasswordChanged } from '../../middleware/auth';
-import { getUserProjectIds, requireAdmin } from '../../middleware/authorize';
+import { projectScope, requireAdmin, requireProjectParticipants } from '../../middleware/authorize';
 import { AppError, asyncHandler } from '../../middleware/errorHandler';
 import { validate } from '../../middleware/validate';
 import { Dataset } from '../../models/Dataset';
@@ -13,23 +13,16 @@ import { isValidObjectId } from '../../utils/pagination';
 const router = Router();
 router.use(authenticate, requirePasswordChanged);
 
-async function scopedFilter(userId: string, role: string, projectId?: string) {
-  const filter: Record<string, unknown> = {};
-  if (role !== 'ADMIN') {
-    const allowed = await getUserProjectIds(userId);
-    filter.projectId = { $in: allowed };
-  }
-  if (projectId && isValidObjectId(projectId)) {
-    filter.projectId = projectId;
-  }
-  return filter;
+async function checkDataset(projectId: string, datasetId?: string) {
+  if (datasetId && (!isValidObjectId(datasetId) || !await Dataset.exists({ _id: datasetId, projectId })))
+    throw new AppError(400, 'Invalid dataset for project', 'INVALID_ID');
 }
 
 // --- Datasets ---
 router.get(
   '/datasets',
   asyncHandler(async (req, res) => {
-    const filter = await scopedFilter(req.user!.id, req.user!.role, req.query.projectId as string | undefined);
+    const filter = await projectScope(req.user!.id, req.user!.role, req.query.projectId as string | undefined);
     const datasets = await Dataset.find(filter)
       .populate('projectId', 'projectId name')
       .sort({ updatedAt: -1 })
@@ -55,6 +48,7 @@ router.post(
   ),
   asyncHandler(async (req, res) => {
     if (!isValidObjectId(req.body.projectId)) throw new AppError(400, 'Invalid projectId', 'INVALID_ID');
+    await projectScope(req.user!.id, req.user!.role, req.body.projectId);
     const datasetId = await generateSequenceId('dataset', 'WD-DS', 4);
     const dataset = await Dataset.create({
       datasetId,
@@ -79,8 +73,8 @@ router.post(
   ),
   asyncHandler(async (req, res) => {
     if (!isValidObjectId(req.params.id)) throw new AppError(400, 'Invalid ID', 'INVALID_ID');
-    const dataset = await Dataset.findByIdAndUpdate(
-      req.params.id,
+    const dataset = await Dataset.findOneAndUpdate(
+      { _id: req.params.id, ...await projectScope(req.user!.id, req.user!.role) },
       {
         $push: {
           versions: {
@@ -111,8 +105,14 @@ router.post(
   ),
   asyncHandler(async (req, res) => {
     if (!isValidObjectId(req.params.id)) throw new AppError(400, 'Invalid ID', 'INVALID_ID');
-    const dataset = await Dataset.findByIdAndUpdate(
-      req.params.id,
+    const scope = { _id: req.params.id, ...await projectScope(req.user!.id, req.user!.role) };
+    if (req.body.assigneeId) {
+      const target = await Dataset.findOne(scope).select('projectId').lean();
+      if (!target) throw new AppError(404, 'Dataset not found', 'NOT_FOUND');
+      await requireProjectParticipants(String(target.projectId), [req.body.assigneeId]);
+    }
+    const dataset = await Dataset.findOneAndUpdate(
+      scope,
       {
         $push: {
           annotations: {
@@ -133,7 +133,7 @@ router.post(
 router.get(
   '/models',
   asyncHandler(async (req, res) => {
-    const filter = await scopedFilter(req.user!.id, req.user!.role, req.query.projectId as string | undefined);
+    const filter = await projectScope(req.user!.id, req.user!.role, req.query.projectId as string | undefined);
     const models = await ModelRegistry.find(filter)
       .populate('projectId', 'projectId name')
       .populate('ownerId', 'empId fullName')
@@ -164,6 +164,10 @@ router.post(
   ),
   asyncHandler(async (req, res) => {
     if (!isValidObjectId(req.body.projectId)) throw new AppError(400, 'Invalid projectId', 'INVALID_ID');
+    await projectScope(req.user!.id, req.user!.role, req.body.projectId);
+    await checkDataset(req.body.projectId, req.body.datasetId);
+    if (req.user!.role !== 'ADMIN' && req.body.stage === 'PRODUCTION')
+      throw new AppError(403, 'Admin required', 'FORBIDDEN');
     const modelId = await generateSequenceId('model', 'WD-MDL', 4);
     const model = await ModelRegistry.create({
       modelId,
@@ -211,7 +215,7 @@ router.post(
 router.get(
   '/runs',
   asyncHandler(async (req, res) => {
-    const filter = await scopedFilter(req.user!.id, req.user!.role, req.query.projectId as string | undefined);
+    const filter = await projectScope(req.user!.id, req.user!.role, req.query.projectId as string | undefined);
     if (req.query.modelId && isValidObjectId(String(req.query.modelId))) {
       filter.modelId = String(req.query.modelId);
     }
@@ -248,6 +252,10 @@ router.post(
     if (!isValidObjectId(req.body.projectId) || !isValidObjectId(req.body.modelId)) {
       throw new AppError(400, 'Invalid projectId or modelId', 'INVALID_ID');
     }
+    await projectScope(req.user!.id, req.user!.role, req.body.projectId);
+    await checkDataset(req.body.projectId, req.body.datasetId);
+    if (!await ModelRegistry.exists({ _id: req.body.modelId, projectId: req.body.projectId }))
+      throw new AppError(400, 'Invalid model for project', 'INVALID_ID');
     const runId = await generateSequenceId('training_run', 'WD-RUN', 4);
     const run = await TrainingRun.create({
       runId,
@@ -276,7 +284,10 @@ router.get(
       .split(',')
       .map((s) => s.trim())
       .filter(isValidObjectId);
-    const models = await ModelRegistry.find(rawIds.length ? { _id: { $in: rawIds } } : {})
+    const models = await ModelRegistry.find({
+      ...await projectScope(req.user!.id, req.user!.role),
+      ...(rawIds.length ? { _id: { $in: rawIds } } : {}),
+    })
       .select('modelId name architecture framework stage currentVersion latestMetrics')
       .limit(10)
       .lean();

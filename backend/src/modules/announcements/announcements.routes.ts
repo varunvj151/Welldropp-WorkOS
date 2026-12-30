@@ -5,9 +5,10 @@ import { getUserTeamIds, requireAdmin } from '../../middleware/authorize';
 import { asyncHandler } from '../../middleware/errorHandler';
 import { validate } from '../../middleware/validate';
 import { Announcement } from '../../models/Announcement';
+import { Team } from '../../models/Team';
 import { TeamMembership } from '../../models/TeamMembership';
 import { User } from '../../models/User';
-import { emitCompanyEvent } from '../../realtime/socket';
+import { emitToUser } from '../../realtime/socket';
 import { isValidObjectId } from '../../utils/pagination';
 import { dispatchToUsers } from '../notifications/notifications.service';
 
@@ -60,20 +61,15 @@ router.post(
       publishedBy: req.user!.id,
     });
 
-    emitCompanyEvent('announcement:new', {
-      id: String(announcement._id),
-      title: announcement.title,
-      priority: announcement.priority,
-    });
-
     // Resolve recipient list for FCM push
     let recipientIds: string[] = [];
     if (announcement.audience === 'ALL') {
       const users = await User.find({ status: 'ACTIVE' }).select('_id').lean();
       recipientIds = users.map((u) => String(u._id));
     } else if (announcement.audience === 'TEAMS' && announcement.targetTeamIds.length) {
+      const teams = await Team.find({ active: true, _id: { $in: announcement.targetTeamIds } }).select('_id').lean();
       const members = await TeamMembership.find({
-        teamId: { $in: announcement.targetTeamIds },
+        teamId: { $in: teams.map(team => team._id) },
         active: true,
       })
         .select('userId')
@@ -89,6 +85,11 @@ router.post(
       recipientIds = users.map((u) => String(u._id));
     }
 
+    for (const uid of new Set(recipientIds)) {
+      emitToUser(uid, 'announcement:new', {
+        id: String(announcement._id), title: announcement.title, priority: announcement.priority,
+      });
+    }
     await dispatchToUsers(
       recipientIds.filter((id) => id !== req.user!.id),
       {

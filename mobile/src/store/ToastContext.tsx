@@ -27,6 +27,7 @@ export interface ToastMessage {
 }
 
 interface ToastContextValue {
+  clearToasts: () => void;
   showToast: (msg: Omit<ToastMessage, 'id'>) => void;
   showSuccess: (title: string, body?: string) => void;
   showError: (title: string, body?: string) => void;
@@ -40,6 +41,12 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [banner, setBanner] = useState<ToastMessage | null>(null);
   const [popup, setPopup] = useState<ToastMessage | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearToasts = useCallback(() => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    setBanner(null);
+    setPopup(null);
+  }, []);
 
   const showToast = useCallback((msg: Omit<ToastMessage, 'id'>) => {
     const entry: ToastMessage = { id: String(Date.now()), ...msg };
@@ -86,7 +93,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   return (
-    <ToastContext.Provider value={{ showToast, showSuccess, showError }}>
+    <ToastContext.Provider value={{ clearToasts, showToast, showSuccess, showError }}>
       {children}
 
       {/* Liquid Glass foreground notification banner */}

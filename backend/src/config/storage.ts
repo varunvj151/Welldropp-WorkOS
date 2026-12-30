@@ -1,27 +1,17 @@
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import crypto from 'crypto';
-import fs from 'fs';
+import fs from 'fs/promises';
 import path from 'path';
 import { env } from './env';
-import { logger } from './logger';
-
-export interface StoredFileResult {
-  storageProvider: 's3' | 'local';
-  key: string;
-  url: string;
-  originalName: string;
-  mimeType: string;
-  sizeBytes: number;
-  sha256: string;
-}
+import { readStorageBody } from './storageBody';
+import { AppError } from '../middleware/errorHandler';
 
 let s3Client: S3Client | null = null;
 
 function isS3Configured(): boolean {
   return Boolean(
     env.STORAGE_PROVIDER === 's3' &&
-      env.S3_BUCKET &&
+      env.S3_ENDPOINT && env.S3_BUCKET &&
       env.S3_ACCESS_KEY_ID &&
       env.S3_SECRET_ACCESS_KEY
   );
@@ -30,6 +20,7 @@ function isS3Configured(): boolean {
 function getS3Client(): S3Client {
   if (!s3Client) {
     s3Client = new S3Client({
+      requestChecksumCalculation: 'WHEN_REQUIRED',
       region: env.S3_REGION || 'auto',
       endpoint: env.S3_ENDPOINT || undefined,
       forcePathStyle: Boolean(env.S3_ENDPOINT),
@@ -42,90 +33,58 @@ function getS3Client(): S3Client {
   return s3Client;
 }
 
-function sanitizeFileName(name: string): string {
-  return name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 100);
+type Provider = 'local' | 's3';
+
+function checkedPath(id: string, provider: Provider) {
+  if (!/^[a-f0-9]{24}$/.test(id) || provider !== env.STORAGE_PROVIDER ||
+      (provider === 's3' ? !isS3Configured() : env.NODE_ENV === 'production'))
+    throw new AppError(503, 'Private storage unavailable', 'STORAGE_UNAVAILABLE');
+  return 'evidence/' + id;
 }
 
-export function getLocalUploadRoot(): string {
-  return path.resolve(env.STORAGE_LOCAL_DIR);
-}
-
-export async function storeFile(
-  buffer: Buffer,
-  originalName: string,
-  mimeType: string,
-  folder: string
-): Promise<StoredFileResult> {
-  const safeName = sanitizeFileName(originalName);
-  const unique = `${Date.now()}-${crypto.randomBytes(8).toString('hex')}-${safeName}`;
-  const key = `${folder.replace(/^\/+|\/+$/g, '')}/${unique}`;
-  const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
-
-  if (isS3Configured()) {
-    const client = getS3Client();
-    await client.send(
-      new PutObjectCommand({
-        Bucket: env.S3_BUCKET,
-        Key: key,
-        Body: buffer,
-        ContentType: mimeType,
-        Metadata: { sha256 },
-      })
-    );
-    const url = env.S3_PUBLIC_URL
-      ? `${env.S3_PUBLIC_URL.replace(/\/$/, '')}/${key}`
-      : await getSignedUrl(
-          client,
-          new GetObjectCommand({ Bucket: env.S3_BUCKET, Key: key }),
-          { expiresIn: 3600 }
-        );
-    return {
-      storageProvider: 's3',
-      key,
-      url,
-      originalName,
-      mimeType,
-      sizeBytes: buffer.length,
-      sha256,
-    };
+export async function storeFile(id: string, provider: Provider, file: Express.Multer.File, sha256: string) {
+  const key = checkedPath(id, provider);
+  if (provider === 's3') {
+    await getS3Client().send(new PutObjectCommand({
+      Bucket: env.S3_BUCKET, Key: key, Body: file.buffer, ContentType: file.mimetype, Metadata: { sha256 },
+    }));
+  } else {
+    const fullPath = path.resolve(env.STORAGE_LOCAL_DIR, key);
+    await fs.mkdir(path.dirname(fullPath), { recursive: true });
+    await fs.writeFile(fullPath, file.buffer, { flag: 'wx', mode: 0o600 });
   }
-
-  // Safe local disk fallback for dev/testing when S3 credentials are absent
-  const root = getLocalUploadRoot();
-  const fullPath = path.resolve(root, key);
-  if (!fullPath.startsWith(root)) {
-    throw new Error('Invalid storage path traversal attempt');
-  }
-  fs.mkdirSync(path.dirname(fullPath), { recursive: true });
-  fs.writeFileSync(fullPath, buffer);
-  logger.debug('Stored file locally', { key, sizeBytes: buffer.length });
-
-  return {
-    storageProvider: 'local',
-    key,
-    url: `${env.STORAGE_PUBLIC_BASE_URL.replace(/\/$/, '')}${env.API_PREFIX}/files/download/${encodeURIComponent(key)}`,
-    originalName,
-    mimeType,
-    sizeBytes: buffer.length,
-    sha256,
-  };
 }
 
-export async function removeStoredFile(key: string, provider: 's3' | 'local'): Promise<void> {
-  if (provider === 's3' && isS3Configured()) {
+export async function readStoredFile(id: string, provider: Provider, expectedSize: number) {
+  const key = checkedPath(id, provider);
+  if (provider === 'local') return fs.readFile(path.resolve(env.STORAGE_LOCAL_DIR, key));
+  // Keep the short-lived SigV4 capability inside the API. No caller URL or bearer crosses this boundary.
+  const signed = await getSignedUrl(getS3Client(), new GetObjectCommand({
+    Bucket: env.S3_BUCKET, Key: key,
+  }), { expiresIn: 60 });
+  const target = new URL(signed);
+  if (target.protocol !== 'https:' || target.origin !== new URL(env.S3_ENDPOINT).origin)
+    throw new Error('Unexpected storage origin');
+  // Workers supports manual redirects. Reject all non-2xx responses below.
+  const options = { redirect: process.env.WORKOS_EDGE ? 'manual' : 'error',
+    credentials: 'omit', signal: AbortSignal.timeout(30000) } as const;
+  const response = await fetch(target, options);
+  return readStorageBody(response, expectedSize, env.MAX_UPLOAD_SIZE_MB * 1024 * 1024);
+}
+
+export async function removeStoredFile(id: string, provider: Provider) {
+  const key = checkedPath(id, provider);
+  if (provider === 's3') {
     await getS3Client().send(new DeleteObjectCommand({ Bucket: env.S3_BUCKET, Key: key }));
-    return;
-  }
-  const root = getLocalUploadRoot();
-  const fullPath = path.resolve(root, key);
-  if (fullPath.startsWith(root) && fs.existsSync(fullPath)) {
-    fs.unlinkSync(fullPath);
+  } else {
+    await fs.rm(path.resolve(env.STORAGE_LOCAL_DIR, key), { force: true });
   }
 }
 
 export function getStorageStatus() {
   return {
-    provider: isS3Configured() ? 's3' : 'local',
+    provider: env.STORAGE_PROVIDER,
+    configured: isS3Configured() || (env.STORAGE_PROVIDER === 'local' && env.NODE_ENV !== 'production'),
     s3Configured: isS3Configured(),
     maxUploadSizeMb: env.MAX_UPLOAD_SIZE_MB,
   };

@@ -1,0 +1,12 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "noEmit": true,
+    "types": ["node", "express", "multer"],
+    "lib": ["ES2022"]
+  },
+  "include": ["*.ts", "../src/**/*.ts"]
+}

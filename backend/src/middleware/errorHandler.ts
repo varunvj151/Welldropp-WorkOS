@@ -25,7 +25,7 @@ export function asyncHandler(
 }
 
 export function notFoundHandler(req: Request, _res: Response, next: NextFunction): void {
-  next(new AppError(404, `Route not found: ${req.method} ${req.originalUrl}`, 'NOT_FOUND'));
+  next(new AppError(404, 'Route not found', 'NOT_FOUND'));
 }
 
 export function errorHandler(
@@ -78,6 +78,10 @@ export function errorHandler(
     return;
   }
 
+  if (anyErr?.name === 'VersionError') {
+    res.status(409).json({ success: false, error: { code: 'STALE_WRITE', message: 'Task changed. Reload and retry.' } });
+    return;
+  }
   if (anyErr?.name === 'CastError') {
     res.status(400).json({
       success: false,
@@ -94,7 +98,7 @@ export function errorHandler(
       success: false,
       error: {
         code: 'SCHEMA_VALIDATION_ERROR',
-        message: anyErr.message || 'Database validation failed',
+        message: 'Database validation failed',
       },
     });
     return;
@@ -111,22 +115,11 @@ export function errorHandler(
     return;
   }
 
-  logger.error('Unhandled server error', {
-    method: req.method,
-    path: req.originalUrl,
-    error: err instanceof Error ? err.message : String(err),
-    stack: err instanceof Error ? err.stack : undefined,
-  });
-
-  res.status(500).json({
-    success: false,
-    error: {
-      code: 'INTERNAL_SERVER_ERROR',
-      message: process.env.NODE_ENV === 'production'
-        ? 'An unexpected server error occurred'
-        : err instanceof Error
-          ? err.message
-          : 'Internal server error',
-    },
-  });
+  const status = (err as { status?: number })?.status;
+  const code = status === 413 ? 413 : status === 400 ? 400 : anyErr?.name?.startsWith('Mongo') ? 503 : 500;
+  logger.error('Request failed', { method: req.method, status: code });
+  res.status(code).json({ success: false, error: {
+    code: code === 503 ? 'DEPENDENCY_UNAVAILABLE' : 'REQUEST_FAILED',
+    message: code < 500 ? 'Invalid request' : 'Request could not be completed',
+  } });
 }

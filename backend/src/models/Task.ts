@@ -253,7 +253,7 @@ const taskSchema = new Schema<ITask>(
     overdueAlertSent: { type: Boolean, default: false },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
   },
-  { collection: 'tasks', timestamps: true }
+  { collection: 'tasks', timestamps: true, optimisticConcurrency: true }
 );
 
 taskSchema.index({ projectId: 1, status: 1 });

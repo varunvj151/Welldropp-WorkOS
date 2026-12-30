@@ -1,10 +1,11 @@
+import { validateSelection } from '../../src/services/evidence';
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import * as Sharing from 'expo-sharing';
 import { router, useLocalSearchParams } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -30,10 +31,11 @@ import {
   ProgressBar,
   SectionHeader,
 } from '../../src/components/ui/CoreUI';
-import { API_BASE_URL, apiRequest } from '../../src/services/api';
-import { getAccessToken } from '../../src/services/authStorage';
+import { downloadAttachment, apiRequest, peekCachedGet } from '../../src/services/api';
+
 import { enqueueMutation } from '../../src/services/offlineQueue';
 import { useSocketEvents } from '../../src/services/socket';
+import { assertCurrent, session } from '../../src/services/session';
 import { useAuth } from '../../src/store/AuthContext';
 import { useNetwork } from '../../src/store/NetworkContext';
 import { useToast } from '../../src/store/ToastContext';
@@ -75,15 +77,18 @@ export default function TaskDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { palette } = useTheme();
   const { user } = useAuth();
+  const viewer = session();
   const { isConnected, refreshQueueCount } = useNetwork();
   const { showSuccess, showError, showToast } = useToast();
   const isAdmin = user?.role === 'ADMIN';
 
-  const [detail, setDetail] = useState<TaskDetailPayload | null>(null);
-  const [loading, setLoading] = useState(true);
+  const cachedInitial = id ? peekCachedGet<TaskDetailPayload>(`/tasks/${id}`) : null;
+  const [detail, setDetail] = useState<TaskDetailPayload | null>(cachedInitial);
+  const [loading, setLoading] = useState(!cachedInitial);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
 
   const [commentText, setCommentText] = useState('');
   const [subtaskText, setSubtaskText] = useState('');
@@ -199,14 +204,15 @@ export default function TaskDetailScreen() {
 
   const load = useCallback(async (isPull = false) => {
     if (!id) return;
-    if (isPull) setRefreshing(true);
+    const cached = peekCachedGet<TaskDetailPayload>(`/tasks/${id}`);
+    if (isPull || cached) setRefreshing(isPull);
     else setLoading(true);
     setError('');
     try {
       const res = await apiRequest<TaskDetailPayload>(`/tasks/${id}`);
       setDetail(res);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load task');
+      if (!cached) setError(err instanceof Error ? err.message : 'Unable to load task');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -250,13 +256,16 @@ export default function TaskDetailScreen() {
       if (webFile) {
         form.append('file', webFile, name);
       } else {
-        const resp = await fetch(uri);
+        if (!/^(blob|data):/.test(uri)) throw new Error('Select a local file');
+        const resp = await fetch(uri, { redirect: 'error', credentials: 'omit' });
         const blob = await resp.blob();
         form.append('file', blob, name);
       }
     } else {
-      form.append('file', { uri, name, type: mimeType } as unknown as Blob);
+      if (!/^(file|content):/.test(uri)) throw new Error('Select a local file');
+      form.append('file', new File(uri), name);
     }
+    assertCurrent(viewer);
     const stored = await apiRequest<{ url: string; originalName: string; mimeType: string; sizeBytes: number }>(
       '/files/upload',
       { method: 'POST', body: form }
@@ -269,14 +278,16 @@ export default function TaskDetailScreen() {
   };
 
   const pickImage = async () => {
-    const res = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      quality: 0.8,
-      allowsMultipleSelection: true,
-    });
-    if (!res.canceled && res.assets.length > 0) {
-      try {
-        setBusy(true);
+    try {
+      setBusy(true);
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.8,
+        allowsMultipleSelection: true,
+      });
+      if (!res.canceled && res.assets.length > 0) {
+        assertCurrent(viewer);
+        validateSelection(uploadedFiles.length, res.assets.map(asset => asset.fileSize));
         for (const raw of res.assets) {
           const asset = raw as typeof raw & { file?: File };
           await uploadEvidenceAsset(
@@ -289,22 +300,24 @@ export default function TaskDetailScreen() {
         if (res.assets.length > 1) {
           showSuccess(`${res.assets.length} images attached`);
         }
-      } catch (err) {
-        showError('Upload failed', err instanceof Error ? err.message : 'Unable to upload image(s)');
-      } finally {
-        setBusy(false);
       }
+    } catch (err) {
+      if (session() === viewer) showError('Image attachment failed', err instanceof Error ? err.message : 'Unable to select or upload images');
+    } finally {
+      setBusy(false);
     }
   };
 
   const pickDocument = async () => {
-    const res = await DocumentPicker.getDocumentAsync({
-      copyToCacheDirectory: true,
-      multiple: true,
-    });
-    if (!res.canceled && res.assets.length > 0) {
-      try {
-        setBusy(true);
+    try {
+      setBusy(true);
+      const res = await DocumentPicker.getDocumentAsync({
+        copyToCacheDirectory: true,
+        multiple: true,
+      });
+      if (!res.canceled && res.assets.length > 0) {
+        assertCurrent(viewer);
+        validateSelection(uploadedFiles.length, res.assets.map(asset => asset.size));
         for (const raw of res.assets) {
           const asset = raw as typeof raw & { file?: File };
           await uploadEvidenceAsset(
@@ -317,55 +330,48 @@ export default function TaskDetailScreen() {
         if (res.assets.length > 1) {
           showSuccess(`${res.assets.length} documents attached`);
         }
-      } catch (err) {
-        showError('Upload failed', err instanceof Error ? err.message : 'Unable to upload document(s)');
-      } finally {
-        setBusy(false);
       }
+    } catch (err) {
+      if (session() === viewer) showError('Document attachment failed', err instanceof Error ? err.message : 'Unable to select or upload documents');
+    } finally {
+      setBusy(false);
     }
   };
 
   const openAttachment = async (att: { name: string; url: string }) => {
     if (!att.url) return;
-    let targetUrl = att.url;
-    const apiOrigin = API_BASE_URL.replace(/\/api\/v1\/?$/, '');
-    if (targetUrl.includes('/api/v1/files/download/')) {
-      const idx = targetUrl.indexOf('/api/v1/files/download/');
-      targetUrl = `${apiOrigin}${targetUrl.slice(idx)}`;
-    }
     try {
-      const token = await getAccessToken();
-      if (Platform.OS === 'web' && typeof window !== 'undefined') {
-        const resp = await fetch(targetUrl, {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-        });
-        if (!resp.ok) {
-          showError('Unable to open file', `Server returned ${resp.status}`);
-          return;
-        }
-        const blob = await resp.blob();
-        const blobUrl = URL.createObjectURL(blob);
-        window.open(blobUrl, '_blank', 'noopener,noreferrer');
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+      const bytes = await downloadAttachment(att.url);
+      const name = att.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 180);
+      if (Platform.OS === 'web') {
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = name;
+        anchor.click();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
         return;
       }
-      // Native Android / iOS: authenticated download to cache + open with system viewer
-      const safeName = (att.name || `file-${Date.now()}`).replace(/[^a-zA-Z0-9._-]/g, '_');
-      const localFile = new File(Paths.cache, safeName);
-      const downloaded = await File.downloadFileAsync(targetUrl, localFile, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        idempotent: true,
-      });
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(downloaded.uri, { dialogTitle: att.name });
-      } else {
-        await Linking.openURL(downloaded.uri);
+      const downloaded = new File(Paths.cache, 'workos-' + Date.now() + '-' + name);
+      downloaded.create();
+      try {
+        downloaded.write(new Uint8Array(bytes));
+        const canShare = await Sharing.isAvailableAsync();
+        assertCurrent(viewer);
+        if (canShare) {
+          await Sharing.shareAsync(downloaded.uri, { dialogTitle: att.name });
+        } else {
+          await Linking.openURL(downloaded.uri);
+        }
+      } finally {
+        if (downloaded.exists) downloaded.delete();
       }
     } catch (err) {
       showError('Unable to open file', err instanceof Error ? err.message : 'Try again');
     }
   };
 
+  const submissionAttempt = useRef({ payload: '', key: '' });
   const submitWork = async () => {
     if (!detail || submissionSummary.trim().length < 5) {
       showError('Summary required', 'Describe your completed work (at least 5 characters).');
@@ -377,8 +383,12 @@ export default function TaskDetailScreen() {
       attachments: uploadedFiles,
     };
 
+    const serialized = JSON.stringify([detail.task.id, payload]);
+    if (submissionAttempt.current.payload !== serialized)
+      submissionAttempt.current = { payload: serialized, key: 'sub_' + Date.now() + '_' + detail.task.id };
     if (!isConnected) {
       await enqueueMutation({
+        idempotencyKey: submissionAttempt.current.key,
         endpoint: `/tasks/${detail.task.id}/submit`,
         method: 'POST',
         body: payload,
@@ -399,11 +409,12 @@ export default function TaskDetailScreen() {
     try {
       await apiRequest(`/tasks/${detail.task.id}/submit`, {
         method: 'POST',
-        body: { ...payload, idempotencyKey: `sub_${Date.now()}_${detail.task.id}` },
+        body: { ...payload, idempotencyKey: submissionAttempt.current.key },
       });
       setSubmitModal(false);
       setSubmissionSummary('');
       setEvidenceLink('');
+      submissionAttempt.current = { payload: '', key: '' };
       setUploadedFiles([]);
       showSuccess('Submitted for Review', 'An administrator will review your work shortly.');
       await load(true);
@@ -456,6 +467,7 @@ export default function TaskDetailScreen() {
       const res = await apiRequest<{ earnedPoints: number }>(`/tasks/${detail.task.id}/review`, {
         method: 'POST',
         body: {
+          submissionId: detail.submissions.find(s => s.status === 'PENDING_REVIEW')?.id,
           decision: reviewDecision,
           qualityRating: reviewDecision === 'APPROVE' ? qualityRating : 'NOT_ACCEPTED',
           reviewNotes: reviewNotes.trim(),
@@ -510,6 +522,24 @@ export default function TaskDetailScreen() {
         subtitle={projectObj?.name || ''}
         showBack
         onBack={handleBack}
+        rightAction={
+          isAdmin && task ? (
+            <Pressable
+              onPress={() => setActionsMenuOpen(true)}
+              hitSlop={10}
+              accessibilityLabel="Task options"
+              style={[
+                styles.morePill,
+                {
+                  backgroundColor: palette.surfaceMuted,
+                  borderColor: palette.glassBorder,
+                },
+              ]}
+            >
+              <Ionicons name="ellipsis-horizontal" size={20} color={palette.textPrimary} />
+            </Pressable>
+          ) : undefined
+        }
       />
 
       {loading && !detail ? (
@@ -565,7 +595,7 @@ export default function TaskDetailScreen() {
             </View>
           </GlassSurface>
 
-          {/* Action Bar (Role-aware!) */}
+          {/* Action Bar (Apple-style hierarchy: primary action + subtle secondary pills; admin actions in header ••• sheet) */}
           <View style={styles.actionRow}>
             {task.status === 'ASSIGNED' ? (
               <Button title="Accept" icon="checkmark" onPress={() => void updateProgress({ status: 'ACCEPTED' })} style={{ flex: 1 }} />
@@ -582,20 +612,25 @@ export default function TaskDetailScreen() {
           </View>
 
           {!['COMPLETED', 'CANCELLED'].includes(task.status) ? (
-            <View style={[styles.actionRow, { marginTop: 8 }]}>
-              <Button title="Report Blocker" variant="outline" size="sm" icon="warning-outline" onPress={() => setBlockerModal(true)} style={{ flex: 1 }} />
-              <Button title="Extend Deadline" variant="secondary" size="sm" icon="calendar-outline" onPress={() => setExtModal(true)} style={{ flex: 1 }} />
-            </View>
-          ) : null}
-
-          {isAdmin ? (
-            <View style={[styles.actionRow, { marginTop: 8, flexWrap: 'wrap' }]}>
-              <Button title="Edit" variant="secondary" size="sm" icon="create-outline" onPress={() => void openEditModal()} style={{ flex: 1 }} />
-              <Button title="Duplicate" variant="secondary" size="sm" icon="copy-outline" onPress={() => void duplicateTask()} style={{ flex: 1 }} />
-              {!['COMPLETED', 'CANCELLED'].includes(task.status) ? (
-                <Button title="Cancel" variant="outline" size="sm" icon="ban-outline" onPress={cancelTask} style={{ flex: 1 }} />
-              ) : null}
-              <Button title="Delete" variant="danger" size="sm" icon="trash-outline" onPress={deleteTask} style={{ flex: 1 }} />
+            <View style={styles.quickActionRow}>
+              <Pressable
+                onPress={() => setBlockerModal(true)}
+                style={[styles.quickActionPill, { backgroundColor: palette.surfaceMuted, borderColor: palette.borderSubtle }]}
+              >
+                <Ionicons name="warning-outline" size={16} color={palette.warning} />
+                <Text style={[Typography.caption, { color: palette.textPrimary, fontWeight: '600' }]}>
+                  Report Blocker
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setExtModal(true)}
+                style={[styles.quickActionPill, { backgroundColor: palette.surfaceMuted, borderColor: palette.borderSubtle }]}
+              >
+                <Ionicons name="calendar-outline" size={16} color={palette.primary} />
+                <Text style={[Typography.caption, { color: palette.textPrimary, fontWeight: '600' }]}>
+                  Extend Deadline
+                </Text>
+              </Pressable>
             </View>
           ) : null}
 
@@ -905,6 +940,81 @@ export default function TaskDetailScreen() {
         sprints={metaSprints}
         existingCategories={task?.category ? [task.category] : []}
       />
+      {/* Apple-style Task Options Action Sheet */}
+      <Modal
+        transparent
+        visible={actionsMenuOpen}
+        animationType="fade"
+        onRequestClose={() => setActionsMenuOpen(false)}
+      >
+        <Pressable
+          style={[styles.actionSheetBackdrop, { backgroundColor: palette.overlay }]}
+          onPress={() => setActionsMenuOpen(false)}
+        >
+          <View style={styles.actionSheetContainer}>
+            <View style={[styles.actionSheetGroup, { backgroundColor: palette.surfaceElevated, borderColor: palette.glassBorder }]}>
+              {task ? (
+                <View style={[styles.actionSheetHeader, { borderBottomColor: palette.borderSubtle }]}>
+                  <Text style={[Typography.micro, { color: palette.textTertiary, letterSpacing: 0.6 }]}>
+                    {task.taskId}
+                  </Text>
+                  <Text style={[Typography.caption, { color: palette.textSecondary, marginTop: 2 }]} numberOfLines={1}>
+                    {task.title}
+                  </Text>
+                </View>
+              ) : null}
+              <Pressable
+                style={[styles.actionSheetItem, { borderBottomColor: palette.borderSubtle }]}
+                onPress={() => {
+                  setActionsMenuOpen(false);
+                  void openEditModal();
+                }}
+              >
+                <Ionicons name="create-outline" size={20} color={palette.primary} />
+                <Text style={[Typography.bodySemi, { color: palette.textPrimary }]}>Edit Task</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.actionSheetItem, { borderBottomColor: palette.borderSubtle }]}
+                onPress={() => {
+                  setActionsMenuOpen(false);
+                  void duplicateTask();
+                }}
+              >
+                <Ionicons name="copy-outline" size={20} color={palette.primary} />
+                <Text style={[Typography.bodySemi, { color: palette.textPrimary }]}>Duplicate Task</Text>
+              </Pressable>
+              {task && !['COMPLETED', 'CANCELLED'].includes(task.status) ? (
+                <Pressable
+                  style={[styles.actionSheetItem, { borderBottomColor: palette.borderSubtle }]}
+                  onPress={() => {
+                    setActionsMenuOpen(false);
+                    cancelTask();
+                  }}
+                >
+                  <Ionicons name="ban-outline" size={20} color={palette.warning} />
+                  <Text style={[Typography.bodySemi, { color: palette.warning }]}>Cancel Task</Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                style={[styles.actionSheetItem, { borderBottomWidth: 0 }]}
+                onPress={() => {
+                  setActionsMenuOpen(false);
+                  deleteTask();
+                }}
+              >
+                <Ionicons name="trash-outline" size={20} color={palette.danger} />
+                <Text style={[Typography.bodySemi, { color: palette.danger }]}>Delete Task</Text>
+              </Pressable>
+            </View>
+            <Pressable
+              style={[styles.actionSheetCancel, { backgroundColor: palette.surfaceElevated, borderColor: palette.glassBorder }]}
+              onPress={() => setActionsMenuOpen(false)}
+            >
+              <Text style={[Typography.bodySemi, { color: palette.primary }]}>Cancel</Text>
+            </Pressable>
+          </View>
+        </Pressable>
+      </Modal>
     </AmbientBackdrop>
   );
 }
@@ -912,7 +1022,63 @@ export default function TaskDetailScreen() {
 const styles = StyleSheet.create({
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   metaGrid: { flexDirection: 'row', justifyContent: 'space-between', marginTop: Spacing.md },
-  actionRow: { flexDirection: 'row', gap: 8 },
+  actionRow: { flexDirection: 'row', gap: 10 },
+  quickActionRow: { flexDirection: 'row', gap: 10, marginTop: 10 },
+  quickActionPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    borderRadius: Radii.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  morePill: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  actionSheetBackdrop: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    padding: Spacing.md,
+    paddingBottom: Spacing.xxl,
+  },
+  actionSheetContainer: {
+    gap: 10,
+  },
+  actionSheetGroup: {
+    borderRadius: Radii.xl,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
+  actionSheetHeader: {
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: Spacing.lg,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  actionSheetItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingVertical: 15,
+    paddingHorizontal: Spacing.lg,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  actionSheetCancel: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 15,
+    borderRadius: Radii.xl,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
   checkRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8 },
   commentBox: { paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },
   modalBg: { flex: 1, justifyContent: 'flex-end' },

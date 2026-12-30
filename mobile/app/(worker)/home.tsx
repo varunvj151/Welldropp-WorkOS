@@ -1,7 +1,8 @@
+import { session } from '../../src/services/session';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   RefreshControl,
@@ -26,7 +27,7 @@ import {
   ProgressBar,
   SectionHeader,
 } from '../../src/components/ui/CoreUI';
-import { apiRequest } from '../../src/services/api';
+import { apiRequest, peekCachedGet } from '../../src/services/api';
 import { cacheData, getCachedData } from '../../src/services/offlineQueue';
 import { useSocketEvents } from '../../src/services/socket';
 import { useAuth } from '../../src/store/AuthContext';
@@ -62,36 +63,44 @@ export default function WorkerHomeScreen() {
   const { isConnected, pendingSyncCount, triggerSync } = useNetwork();
   const insets = useSafeAreaInsets();
 
-  const [data, setData] = useState<WorkerDashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<WorkerDashboardData | null>(() => peekCachedGet<WorkerDashboardData>('/reports/worker-dashboard'));
+  const [loading, setLoading] = useState(() => !peekCachedGet<WorkerDashboardData>('/reports/worker-dashboard'));
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const latest = useRef(0);
 
   const load = useCallback(async (isPull = false) => {
-    if (isPull) setRefreshing(true);
+    const cachedMem = peekCachedGet<WorkerDashboardData>('/reports/worker-dashboard');
+    if (isPull || cachedMem) setRefreshing(isPull);
     else setLoading(true);
     setError('');
+    const owner = session();
+    const generation = ++latest.current;
+    const current = () => generation === latest.current && session() === owner;
     try {
       const res = await apiRequest<WorkerDashboardData>('/reports/worker-dashboard');
+      if (!current()) return;
       setData(res);
-      await cacheData('worker_dashboard', res);
+      await cacheData('worker_dashboard', res, owner).catch(() => {});
     } catch (err) {
-      const cached = await getCachedData<WorkerDashboardData>('worker_dashboard');
-      if (cached) setData(cached.data);
-      else setError(err instanceof Error ? err.message : 'Unable to load dashboard');
+      if (!current()) return;
+      const cached = !isConnected
+        ? await getCachedData<WorkerDashboardData>('worker_dashboard', owner).catch(() => null) : null;
+      if (!current()) return;
+      setData(cached?.data ?? null);
+      if (!cached) setError(err instanceof Error ? err.message : 'Unable to load dashboard');
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (current()) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  }, [isConnected]);
 
   useFocusEffect(
     useCallback(() => {
-      void load(true);
+      void load();
+      return () => { latest.current++; };
     }, [load])
   );
 
@@ -195,7 +204,7 @@ export default function WorkerHomeScreen() {
                 ],
                 [
                   { label: 'In Review', value: data.counts.awaitingReview, color: palette.warning, filter: 'SUBMITTED' },
-                  { label: 'Overdue', value: data.counts.overdue, color: palette.danger, filter: 'TODO' },
+                  { label: 'Overdue', value: data.counts.overdue, color: palette.danger, filter: 'OVERDUE' },
                 ],
               ].map((pair, rIdx) => (
                 <View key={`wkpi-${rIdx}`} style={styles.kpiRow}>

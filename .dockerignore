@@ -17,3 +17,16 @@ docs
 *service-account*.json
 firebase-adminsdk*.json
 secrets
+.env.*
+*.key
+*.pfx
+*.p8
+*.p12
+**/*firebase-adminsdk*.json
+**/*service-account*.json
+**/.env*
+**/*.key
+**/*.pem
+**/*.pfx
+**/*.p12
+**/*.p8

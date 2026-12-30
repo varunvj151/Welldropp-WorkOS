@@ -1,3 +1,5 @@
+import { publicWebLink, literalSearch } from '../../middleware/validate';
+import { withTransaction } from '../../config/database';
 import { Router } from 'express';
 import { z } from 'zod';
 import { authenticate, requirePasswordChanged } from '../../middleware/auth';
@@ -102,7 +104,7 @@ router.get(
       filter.status = req.query.status;
     }
     if (req.query.search && String(req.query.search).trim()) {
-      const q = String(req.query.search).trim();
+      const q = literalSearch(req.query.search);
       filter.$or = [
         { name: { $regex: q, $options: 'i' } },
         { projectId: { $regex: q, $options: 'i' } },
@@ -271,22 +273,25 @@ router.patch(
     if (req.body.startDate !== undefined) update.startDate = req.body.startDate ? new Date(req.body.startDate) : null;
     if (req.body.endDate !== undefined) update.endDate = req.body.endDate ? new Date(req.body.endDate) : null;
 
-    const project = await Project.findByIdAndUpdate(
-      req.params.id,
-      { $set: update },
-      { new: true, runValidators: true }
-    ).lean();
-    if (!project) throw new AppError(404, 'Project not found', 'NOT_FOUND');
-
-    if (Array.isArray(req.body.contributorIds)) {
-      for (const uid of req.body.contributorIds.filter(isValidObjectId)) {
-        await ProjectMembership.findOneAndUpdate(
-          { projectId: project._id, userId: uid },
-          { $set: { active: true } },
-          { upsert: true }
-        );
+    const project = await withTransaction(async session => {
+      const result = await Project.findByIdAndUpdate(req.params.id, { $set: update },
+        { returnDocument: 'after', runValidators: true, session }).lean();
+      if (!result) throw new AppError(404, 'Project not found', 'NOT_FOUND');
+      if (req.body.ownerId || Array.isArray(req.body.contributorIds)) {
+        // Retire stale mirrored grants when a contributor or owner is removed.
+        const owner = String(result.ownerId);
+        const members = [...new Set([owner, ...result.contributorIds.map(String)])];
+        await ProjectMembership.updateMany({
+          projectId: result._id, userId: { $nin: members }, roleInProject: { $in: ['Owner', 'Contributor'] },
+        }, { $set: { active: false } }, { session: session ?? undefined });
+        for (const userId of members) {
+          await ProjectMembership.updateOne({ projectId: result._id, userId },
+            { $set: { active: true, roleInProject: userId === owner ? 'Owner' : 'Contributor' } },
+            { upsert: true, session: session ?? undefined });
+        }
       }
-    }
+      return result;
+    });
 
     emitToProject(String(project._id), 'project:updated', {
       projectId: String(project._id),
@@ -371,7 +376,7 @@ router.post(
   validate(
     z.object({
       title: z.string().min(1).max(160),
-      url: z.string().url(),
+      url: z.string().max(1000).refine(publicWebLink, 'Use a public HTTPS link'),
       mimeType: z.string().optional().default('application/octet-stream'),
       sizeBytes: z.number().optional().default(0),
     })

@@ -6,6 +6,8 @@ node_modules/
 # Builds
 dist/
 build/output/*.apk
+build/output/*.apk.json
+build/output/*.apk.sha256
 !build/output/.gitkeep
 *.tsbuildinfo
 
@@ -58,3 +60,22 @@ coverage/
 Thumbs.db
 .vscode/
 .idea/
+.env.*
+*.key
+*.pfx
+*.p8
+*.p12
+**/*firebase-adminsdk*.json
+**/*service-account*.json
+!.env.example
+.dev.vars*
+.wrangler/
+backend/edge/worker-configuration.d.ts
+*.aab
+*.apk
+*.apks
+*.idsig
+key.properties
+keystore.properties
+*service_account*.json
+docs/RELEASE_STATUS.render.local.md

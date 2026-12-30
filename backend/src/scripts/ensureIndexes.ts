@@ -8,8 +8,8 @@ async function ensureAllIndexes() {
   const modelNames = mongoose.modelNames();
   for (const name of modelNames) {
     const model = mongoose.model(name);
-    await model.syncIndexes();
-    logger.info(`Synced indexes for ${model.collection.name}`);
+    await model.createIndexes();
+    logger.info(`Ensured declared indexes for ${model.collection.name}`);
   }
   await disconnectDatabase();
 }

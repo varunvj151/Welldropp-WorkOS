@@ -3,6 +3,7 @@ import mongoose, { Document, Model, Schema } from 'mongoose';
 export interface IDeviceToken extends Document {
   userId: mongoose.Types.ObjectId;
   token: string;
+  sid?: string;
   platform: 'android' | 'ios';
   deviceId?: string;
   deviceName?: string;
@@ -17,6 +18,7 @@ export interface IDeviceToken extends Document {
 const deviceTokenSchema = new Schema<IDeviceToken>(
   {
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    sid: String,
     token: { type: String, required: true, unique: true, trim: true },
     platform: { type: String, enum: ['android', 'ios'], default: 'android' },
     deviceId: { type: String, default: '', trim: true },

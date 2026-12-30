@@ -1,5 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
+import { assertCurrent, session } from './session';
 
 const ACCESS_KEY = 'welldropp_access_token';
 const REFRESH_KEY = 'welldropp_refresh_token';
@@ -39,26 +40,52 @@ async function deleteItem(key: string): Promise<void> {
   await SecureStore.deleteItemAsync(key).catch(() => {});
 }
 
-export async function saveTokens(accessToken: string, refreshToken: string): Promise<void> {
-  await Promise.all([setItem(ACCESS_KEY, accessToken), setItem(REFRESH_KEY, refreshToken)]);
+// SecureStore operations can finish out of order. Serialize refresh, sign-out and sign-in.
+let pending = Promise.resolve();
+function write(work: () => Promise<void>) {
+  const owner = session();
+  const operation = pending.then(async () => {
+    assertCurrent(owner);
+    await work();
+    assertCurrent(owner);
+  });
+  pending = operation.catch(() => {});
+  return operation;
+}
+
+export function saveTokens(accessToken: string, refreshToken: string): Promise<void> {
+  return write(async () => {
+    try {
+      await setItem(REFRESH_KEY, refreshToken);
+      await setItem(ACCESS_KEY, accessToken);
+    } catch (error) {
+      await Promise.all([deleteItem(ACCESS_KEY), deleteItem(REFRESH_KEY)]);
+      throw error;
+    }
+  });
 }
 
 export async function getAccessToken(): Promise<string | null> {
+  await pending;
   return getItem(ACCESS_KEY);
 }
 
 export async function getRefreshToken(): Promise<string | null> {
+  await pending;
   return getItem(REFRESH_KEY);
 }
 
-export async function clearTokens(): Promise<void> {
-  await Promise.all([deleteItem(ACCESS_KEY), deleteItem(REFRESH_KEY)]);
+export function clearTokens(): Promise<void> {
+  return write(async () => {
+    await Promise.all([deleteItem(ACCESS_KEY), deleteItem(REFRESH_KEY), deleteItem(DEVICE_TOKEN_KEY)]);
+  });
 }
 
 export async function saveStoredPushToken(token: string): Promise<void> {
-  await setItem(DEVICE_TOKEN_KEY, token).catch(() => {});
+  await write(() => setItem(DEVICE_TOKEN_KEY, token)).catch(() => {});
 }
 
 export async function getStoredPushToken(): Promise<string | null> {
+  await pending;
   return getItem(DEVICE_TOKEN_KEY);
 }

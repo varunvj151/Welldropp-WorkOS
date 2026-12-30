@@ -50,10 +50,8 @@ export function initFirebaseAdmin(): boolean {
     logger.warn('Firebase Cloud Messaging credentials not configured; push dispatch is in dry-run mode until supplied');
     fcmEnabled = false;
     return false;
-  } catch (err) {
-    logger.error('Failed to initialize Firebase Admin SDK', {
-      error: err instanceof Error ? err.message : String(err),
-    });
+  } catch {
+    logger.error('Failed to initialize Firebase Admin SDK');
     fcmEnabled = false;
     return false;
   }

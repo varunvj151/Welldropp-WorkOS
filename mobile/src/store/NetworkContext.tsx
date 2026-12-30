@@ -1,3 +1,4 @@
+import { useAuth } from './AuthContext';
 import NetInfo from '@react-native-community/netinfo';
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { flushOfflineQueue, getOfflineQueue } from '../services/offlineQueue';
@@ -13,6 +14,8 @@ interface NetworkContextValue {
 const NetworkContext = createContext<NetworkContextValue | null>(null);
 
 export const NetworkProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { user, loading } = useAuth();
+  const owner = !loading && !user?.mustChangePassword ? user?.id : undefined;
   const [isConnected, setIsConnected] = useState(true);
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -34,21 +37,23 @@ export const NetworkProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   useEffect(() => {
+    let live = true;
+    setPendingSyncCount(0);
     refreshQueueCount().catch(() => {});
     const unsub = NetInfo.addEventListener((state) => {
       const online = Boolean(state.isConnected && state.isInternetReachable !== false);
       setIsConnected(online);
-      if (online) {
+      if (online && owner) {
         flushOfflineQueue()
-          .then((res) => setPendingSyncCount(res.remaining.length))
+          .then((res) => { if (live) setPendingSyncCount(res.remaining.length); })
           .catch(() => {});
       }
     });
-    return () => unsub();
-  }, [refreshQueueCount]);
+    return () => { live = false; unsub(); };
+  }, [refreshQueueCount, owner]);
 
   return (
-    <NetworkContext.Provider
+    <NetworkContext.Provider key={owner || user?.id || "anonymous"}
       value={{ isConnected, pendingSyncCount, isSyncing, refreshQueueCount, triggerSync }}
     >
       {children}

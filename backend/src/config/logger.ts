@@ -6,7 +6,9 @@ function writeLog(level: LogLevel, message: string, meta?: Record<string, unknow
     ts: new Date().toISOString(),
     level,
     msg: message,
-    ...(meta ? { meta } : {}),
+    ...(meta ? { meta: Object.fromEntries(Object.entries(meta).filter(([key, value]) =>
+      ['method', 'status', 'count', 'job', 'transactionsEnabled', 'env', 'attempt'].includes(key) &&
+      ['string', 'number', 'boolean'].includes(typeof value))) } : {}),
   };
   const line = JSON.stringify(entry);
   if (level === 'error') {

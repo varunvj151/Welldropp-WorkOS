@@ -1,7 +1,9 @@
+import { User } from '../models/User';
 import { NextFunction, Request, Response } from 'express';
 import { Project } from '../models/Project';
 import { ProjectMembership } from '../models/ProjectMembership';
 import { Task } from '../models/Task';
+import { Team } from '../models/Team';
 import { TeamMembership } from '../models/TeamMembership';
 import { Role } from '../utils/crypto';
 import { isValidObjectId } from '../utils/pagination';
@@ -25,7 +27,10 @@ export async function getUserTeamIds(userId: string): Promise<string[]> {
   const memberships = await TeamMembership.find({ userId, active: true })
     .select('teamId')
     .lean();
-  return memberships.map((m) => String(m.teamId));
+  if (!memberships.length) return [];
+  // A disabled team may retain memberships for later reactivation.
+  const teams = await Team.find({ active: true, _id: { $in: memberships.map(m => m.teamId) } }).select('_id').lean();
+  return teams.map(team => String(team._id));
 }
 
 export async function getUserProjectIds(userId: string): Promise<string[]> {
@@ -79,4 +84,24 @@ export async function canUserAccessTask(
   }
 
   return { allowed: false, task: task as unknown as Record<string, unknown> };
+}
+
+export async function projectScope(userId: string, role: string, projectId?: string): Promise<Record<string, unknown>> {
+  if (projectId !== undefined && !isValidObjectId(projectId))
+    throw new AppError(400, 'Invalid project', 'INVALID_ID');
+  if (role === 'ADMIN') {
+    if (projectId && !await Project.exists({ _id: projectId })) throw new AppError(404, 'Project not found', 'NOT_FOUND');
+    return projectId ? { projectId } : {};
+  }
+  const allowed = await getUserProjectIds(userId);
+  if (projectId && !allowed.includes(projectId)) throw new AppError(403, 'Project access denied', 'FORBIDDEN');
+  return { projectId: projectId || { $in: allowed } };
+}
+
+export async function requireProjectParticipants(projectId: string, ids: string[]) {
+  for (const id of new Set(ids)) {
+    const user = isValidObjectId(id) && await User.findOne({ _id: id, status: 'ACTIVE' }).select('role').lean();
+    if (!user || !await canUserAccessProject(id, user.role, projectId))
+      throw new AppError(403, 'Invalid project participant', 'FORBIDDEN');
+  }
 }

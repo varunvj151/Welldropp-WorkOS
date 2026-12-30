@@ -1,3 +1,5 @@
+import { literalSearch } from '../../middleware/validate';
+import { disconnectUser } from '../../realtime/socket';
 import { Router } from 'express';
 import { z } from 'zod';
 import { authenticate, requirePasswordChanged } from '../../middleware/auth';
@@ -74,11 +76,11 @@ router.get(
       filter.departmentId = String(req.query.departmentId);
     }
     if (req.query.search && String(req.query.search).trim()) {
-      const q = String(req.query.search).trim();
+      const q = literalSearch(req.query.search);
       filter.$or = [
         { fullName: { $regex: q, $options: 'i' } },
         { empId: { $regex: q, $options: 'i' } },
-        { email: { $regex: q, $options: 'i' } },
+        ...(req.user!.role === 'ADMIN' ? [{ email: { $regex: q, $options: 'i' } }] : []),
         { designation: { $regex: q, $options: 'i' } },
       ];
     }
@@ -284,15 +286,21 @@ router.patch(
   validate(updateEmployeeSchema),
   asyncHandler(async (req, res) => {
     if (!isValidObjectId(req.params.id)) throw new AppError(400, 'Invalid employee ID', 'INVALID_ID');
+    const changeRole = req.body.role && !(await User.exists({ _id: req.params.id, role: req.body.role }));
+    if (changeRole && req.params.id === req.user!.id) throw new AppError(403, 'Cannot change your own role', 'FORBIDDEN');
     const updated = await User.findByIdAndUpdate(
       req.params.id,
-      { $set: req.body },
+      changeRole ? { $set: { ...req.body, refreshTokens: [] }, $inc: { tokenVersion: 1 } } : { $set: req.body },
       { new: true, runValidators: true }
     )
       .select('-passwordHash -refreshTokens')
       .populate('departmentId', 'code name')
       .populate('positionId', 'code title level')
       .lean();
+    if (changeRole) {
+      disconnectUser(req.params.id);
+      await DeviceToken.updateMany({ userId: req.params.id }, { $set: { active: false } });
+    }
     if (!updated) throw new AppError(404, 'Employee not found', 'NOT_FOUND');
 
     await logAudit({
@@ -384,6 +392,7 @@ router.post(
     if (!user) throw new AppError(404, 'Employee not found', 'NOT_FOUND');
 
     // Immediately revoke push tokens too
+    disconnectUser(String(user._id));
     await DeviceToken.updateMany({ userId: user._id }, { $set: { active: false } });
 
     await logAudit({
@@ -433,12 +442,13 @@ router.post(
     if (!user) throw new AppError(404, 'Employee not found', 'NOT_FOUND');
 
     const temporaryPassword = generateTemporaryPassword();
-    user.passwordHash = await hashPassword(temporaryPassword);
-    user.mustChangePassword = true;
-    user.tokenVersion += 1;
-    user.refreshTokens = [];
-    await user.save();
+    await User.updateOne({ _id: user._id }, {
+      $inc: { tokenVersion: 1 }, $set: {
+        passwordHash: await hashPassword(temporaryPassword), mustChangePassword: true, refreshTokens: [],
+      },
+    });
 
+    disconnectUser(String(user._id));
     await DeviceToken.updateMany({ userId: user._id }, { $set: { active: false } });
 
     await logAudit({
@@ -473,6 +483,7 @@ router.delete(
     const user = await User.findByIdAndDelete(req.params.id).lean();
     if (!user) throw new AppError(404, 'Employee not found', 'NOT_FOUND');
 
+    disconnectUser(String(user._id));
     await Promise.all([
       TeamMembership.deleteMany({ userId: user._id }),
       DeviceToken.deleteMany({ userId: user._id }),
