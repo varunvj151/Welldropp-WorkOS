@@ -13,10 +13,17 @@ try {
   node -e "require('./mobile/endpoints').validateEndpoints(process.env.EXPO_PUBLIC_API_URL, process.env.EXPO_PUBLIC_SOCKET_URL)"
   if ($LASTEXITCODE -ne 0) { throw 'Release endpoints missing or mismatched' }
   $health = Invoke-RestMethod -Uri "$origin/health" -MaximumRedirection 0 -TimeoutSec 20
-  if ($health.success -ne $true -or $health.database -ne 'connected' -or !$health.transactions -or
-      !$health.fcmConfigured -or !$health.storage.s3Configured) { throw 'Hosted dependencies not ready' }
+  if ($health.service -cne 'WellDropp WorkOS API' -or $health.database -cne 'connected' -or
+      $health.storage.provider -cne 's3') { throw 'Unexpected hosted service or storage' }
+  foreach ($flag in @($health.success,$health.transactions,$health.fcmConfigured,$health.storage.configured,$health.storage.s3Configured)) {
+    if ($flag -isnot [bool] -or !$flag) { throw 'Hosted dependencies not ready' }
+  }
   $output = Join-Path $root 'build\output\WellDropp-WorkOS-production.apk'
   if (Test-Path -LiteralPath $output) { throw 'Preserve prior release before building' }
+  $env:NODE_ENV = 'production'
+  $env:EXPO_NO_DOTENV = '1'
+  & "$PSScriptRoot\Backup-Key.ps1" -VerifyOnly | Out-Host
+  [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($output)) | Out-Null
   Set-Location "$root\mobile\android"
   if (!(Select-String -Quiet -LiteralPath 'app\build.gradle' -Pattern 'WORKOS_RELEASE_STORE')) {
     throw 'Regenerate the native project from a clean release checkout'

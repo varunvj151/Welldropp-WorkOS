@@ -5,11 +5,11 @@
 | Area | Result | Evidence and next gate |
 |---|---|---|
 | Application | LOCAL PASS | Existing Express routes, Mongoose schemas, JWT and role checks reused. Node remains available. Worker uses two bounded application shards and SQLite-backed IP budgets. See [architecture](CLOUDFLARE_ARCHITECTURE.md). |
-| Test suites | LOCAL PASS | 57 backend, 33 mobile and 12 Worker tests. Typechecks, backend build and Wrangler dry run passed. See [results and load measurements](PRODUCTION_TEST_REPORT.md). |
+| Test suites | LOCAL PASS | 58 backend, 36 mobile and 12 Worker tests. Typechecks, backend build and Wrangler dry run passed. See [results and load measurements](PRODUCTION_TEST_REPORT.md). |
 | Cloudflare | BLOCKED | One unrelated Worker preserved. Empty subscription list via Wrangler. Billing usage denied. Card-free operation, Free entitlement and remaining quotas unverified. See [limits](CLOUDFLARE_FREE_LIMITS.md). |
 | Atlas | BLOCKED | Existing database varunvj151_db_user, matching Free cluster. Existing IPv4 /0 entry unchanged. No verified restricted egress from this Worker. The only visible database user has atlasAdmin and fails the new production role check. No production connection or write from the migration. See [security gates](PRODUCTION_SECURITY.md). |
 | Storage | LIVE S3 PASS | Supabase Free in varun. Private welldropp-workos-files passed direct synthetic upload, anonymous denial, signed download, expiry and cleanup. Zero objects or pending multipart uploads after verification. Hosted Worker access and recovery tests pending. R2 remains disabled. |
-| Messaging | NOT VERIFIED | Firebase Android app metadata matched the package and app ID. Synthetic FCM HTTP v1 signing and invalid-token handling passed. No physical registration, delivery or tap test. |
+| Messaging | VALIDATION ONLY | Live FCM validation accepted a synthetic topic request. Firebase Android app metadata matched the package and app ID. Synthetic FCM HTTP v1 signing and invalid-token handling passed. No physical registration, delivery or tap test. |
 | Realtime and jobs | NOT VERIFIED LIVE | Local authenticated WebSockets, deactivation, logout and scheduled job dispatch passed. Hosted timing, hibernation, reconnect and cross-network delivery pending. |
 | Android | BLOCKED | Target 1.0.1 (2). The original external release identity passed a signature and in-memory recovery check. Encrypted offline backup remains pending. No physical devices detected. No approved live host, release signer verification, APK size, signature or digest. The intended build/output/WellDropp-WorkOS-production.apk does not exist. Do not distribute older APKs. |
 

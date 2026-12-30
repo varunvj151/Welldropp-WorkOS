@@ -1,6 +1,6 @@
 import { session } from './session';
 import { getAccessToken } from './authStorage';
-import { refreshAccessToken } from './api';
+import { apiRequest } from './api';
 
 type Handler = (data: any) => void;
 
@@ -39,7 +39,9 @@ export class WorkerSocket {
   private async open(refresh: boolean) {
     if (!this.current()) return;
     try {
-      const token = await (refresh ? refreshAccessToken() : getAccessToken());
+      // Let HTTP distinguish expiry from revocation before rotating a token.
+      if (refresh) await apiRequest('/auth/me');
+      const token = await getAccessToken();
       if (!token || !this.current()) return;
       const ws = new WebSocket('wss://' + this.origin.slice(8) + '/realtime');
       this.active = ws;
@@ -71,7 +73,9 @@ export class WorkerSocket {
         this.connected = false;
         this.retry(code === 4001);
       };
-    } catch { this.retry(refresh); }
+    } catch {
+      if (this.current() && await getAccessToken()) this.retry(refresh);
+    }
   }
   disconnect() {
     this.stopped = true;

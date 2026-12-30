@@ -1,21 +1,21 @@
 # Migration verification · 30 December 2026
 
-**102 passed, zero failed in the final local suites. Production acceptance is BLOCKED.** All three suites were rerun after the startup and transport changes. The count is by test case. Checks within one test are not counted separately.
+**106 passed, zero failed in the final local suites. Production acceptance is BLOCKED.** All three suites were rerun after the startup and transport changes. The count is by test case. Checks within one test are not counted separately.
 
 | Check | Before editing | Migration branch |
 |---|---|---|
 | Backend and mobile TypeScript | Passed | Passed |
 | Backend production TypeScript build | Passed | Passed |
-| Backend Vitest | 50 passed | 57 passed |
-| Expo Jest | 26 passed | 33 passed |
+| Backend Vitest | 50 passed | 58 passed |
+| Expo Jest | 26 passed | 36 passed |
 | Local Worker with Durable Objects | Absent | 12 passed |
-| Wrangler types, edge TypeScript, production bundling and deploy dry run | Absent | Passed. Bundle measured 3,979,099 bytes and 1,138,537 gzip bytes |
+| Wrangler types, edge TypeScript, production bundling and deploy dry run | Absent | Passed. Bundle measured 3,979,279 bytes and 1,138,581 gzip bytes |
 | npm audit | Runtime dependencies reported zero known advisories | Backend including development tools and mobile runtime reported zero known advisories |
 | Android production build, signature and installation | Unavailable | BLOCKED by live backend and release signing requirements. No physical device tested |
 
 Offline UI only — `build/output/WellDropp-WorkOS-OFFLINE-UI-PREVIEW.apk` (62,715,362 bytes, SHA-256 `B04AEBA357126FECE11A9647C0AD7A4EB9C95417CE78000E2DD0D15780DA35BB`). Isolated preview package `com.welldropp.workos.preview` 1.0.1-preview (2), ARM64 and x86_64. Android Debug v2 signature verified. Internet permission absent. This snapshot retains legacy storage declarations through API 32. Android 35 emulator installation succeeded. System UI timed out initially. After recovery both inputs were disabled, theme switching worked and a cold restart displayed the preview in 4.38 s according to Activity Manager. No account, backend or push access. Do not distribute.
 
-Added tests cover overdue assignment scope, Android permissions and Windows native build settings. The production JS export passed the origin and credential marker checks locally. The latest local run also tested two independent pilot accounts, signed-in task reads after token rotation, WSS reconnect, late device logout, OAuth recovery after 401, missed hourly work and skipped successful windows. The mobile suite covers queued refresh writes crossing account changes. The signing key passed a challenge and encrypted in-memory restore. No offline backup file was created.
+Added tests cover revocation during reconnect, restricted task dependencies, overdue assignment scope, Android permissions and Windows native build settings. The production JS export passed the origin and credential marker checks locally. The latest local run also tested two independent pilot accounts, signed-in task reads after token rotation, WSS reconnect, late device logout, OAuth recovery after 401, missed hourly work and skipped successful windows. The mobile suite covers queued refresh writes crossing account changes. The signing key passed a challenge and encrypted in-memory restore. No offline backup file was created.
 
 The earlier rerun at the source changes in 88bcdb5 and 13f322e covers missing, excessive and wrong-database roles, Worker response headers and upload limits, and generated signing configuration. Signing checks exercised the plugin output only. The Firebase service account obtained a messaging token and a read-only Android app lookup returned HTTP 200 with matching identifiers. No push was sent. No hosted workflow or two-device test ran. Load measurements below are from the earlier migration run.
 

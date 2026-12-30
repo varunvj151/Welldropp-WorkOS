@@ -2,8 +2,8 @@ import { pathToFileURL } from 'node:url';
 import endpoints from '../../mobile/endpoints.js';
 
 // Only use isolated pilot accounts. Logins rotate sessions and create audit records.
-export async function pilot(request, connect, credentials, taskId) {
-  if (!/^[a-f0-9]{24}$/.test(taskId) || !['ADMIN','WORKER'].every(role =>
+export async function pilot(request, connect, credentials, taskId, restrictedId) {
+  if (taskId === restrictedId || ![taskId,restrictedId].every(id=>/^[a-f0-9]{24}$/.test(id)) || !['ADMIN','WORKER'].every(role =>
     credentials[role]?.identifier && credentials[role]?.password)) throw Error('Missing pilot fixtures');
   const sessions = [], sockets = [];
   async function api(path, token, body, expected = 200) {
@@ -14,7 +14,8 @@ export async function pilot(request, connect, credentials, taskId) {
       method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body)
     });
     const json = await response.json();
-    if (response.status !== expected || (expected === 200 && !json.success)) throw Error('Unexpected API response');
+    if (response.status !== expected || (expected === 200 ? !json.success : json.success || json.data != null))
+      throw Error('Unexpected API response');
     return json.data;
   }
   try {
@@ -39,6 +40,11 @@ export async function pilot(request, connect, credentials, taskId) {
     const views = await Promise.all(sessions.map(c => api('tasks/'+taskId,c.accessToken)));
     if (!views.every(view => view.task.id === taskId && view.task.title === views[0].task.title))
       throw Error('Pilot task visibility mismatch');
+    const restricted = await api('tasks/'+restrictedId, sessions[0].accessToken);
+    if (restricted.task.id !== restrictedId) throw Error('Restricted fixture mismatch');
+    await api('tasks/'+restrictedId, worker, undefined, 403);
+    if (JSON.stringify(views[1].task.dependencyIds ?? []).includes(restrictedId))
+      throw Error('Restricted dependency exposed');
     sockets.pop().close();
     sockets.push(await connect(worker));
   } finally {
@@ -77,8 +83,8 @@ async function hosted() {
   }]));
   await pilot((path,opts) => fetch(workerOrigin+path,{
     ...opts, redirect:'error', signal:AbortSignal.timeout(60000)
-  }), connect, credentials, process.env.PILOT_TASK_ID);
-  console.log('Hosted pilot passed: readiness, roles, refresh, shared read, WSS reconnect and logout.');
+  }), connect, credentials, process.env.PILOT_TASK_ID, process.env.PILOT_RESTRICTED_TASK_ID);
+  console.log('Hosted pilot passed: readiness, roles, refresh, shared read, restricted task denial, WSS reconnect and logout.');
 }
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   hosted().catch(() => { console.error('Hosted pilot failed. Check fixtures, service and sessions.'); process.exitCode = 1; });

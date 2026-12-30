@@ -186,6 +186,7 @@ router.get(
 
     const [tasks, total] = await Promise.all([
       Task.find(filter)
+        .select(req.user!.role === 'ADMIN' ? '' : '-dependencyIds')
         .populate('projectId', 'projectId name category status')
         .populate('primaryAssigneeId', 'empId fullName designation avatarUrl')
         .populate('assigneeIds', 'empId fullName designation avatarUrl')
@@ -336,7 +337,12 @@ router.get(
         .populate('primaryAssigneeId', 'empId fullName designation avatarUrl')
         .populate('assigneeIds', 'empId fullName designation avatarUrl')
         .populate('reviewerId', 'empId fullName designation avatarUrl')
-        .populate('dependencyIds', 'taskId title status')
+        .populate({
+          path: 'dependencyIds', select: 'taskId title status',
+          match: req.user!.role === 'ADMIN' ? {} : { $or: [
+            { assigneeIds: req.user!.id }, { primaryAssigneeId: req.user!.id }, { reviewerId: req.user!.id },
+          ] },
+        })
         .lean(),
       Subtask.find({ taskId: req.params.id })
         .populate('assigneeId', 'empId fullName')

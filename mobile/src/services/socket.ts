@@ -4,7 +4,7 @@ import { WorkerSocket } from './workerSocket';
 import { fixedOrigin, workerOrigin } from '../../endpoints';
 import { getAccessToken } from './authStorage';
 import { session } from './session';
-import { SOCKET_BASE_URL, refreshAccessToken } from './api';
+import { SOCKET_BASE_URL, apiRequest } from './api';
 
 type SocketHandler = (payload: any) => void;
 
@@ -97,10 +97,11 @@ export async function connectSocket(): Promise<Transport | null> {
     if (recovering || client !== socket || captured !== session()) return;
     recovering = true;
     try {
-      const fresh = await refreshAccessToken();
-      if (fresh && client === socket && captured === session()) client.connect();
+      await apiRequest('/auth/me');
+      if (client === socket && captured === session()) client.connect();
     } catch {
-      setTimeout(() => void recover(), 8000);
+      if (client === socket && captured === session() && await getAccessToken())
+        setTimeout(() => void recover(), 8000);
     } finally { recovering = false; }
   };
   attachAllRegistered(client);

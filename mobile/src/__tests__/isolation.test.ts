@@ -97,6 +97,34 @@ it('stops replay when the session changes in flight',async()=>{
   await login('first');
   expect(await getOfflineQueue()).toHaveLength(1);
 });
+const revoked = () => ({status:401,ok:false,json:async()=>({error:{code:'SESSION_REVOKED'}})});
+it('never replays a revoked session against the refresh endpoint', async()=>{
+  send.mockResolvedValueOnce(revoked());
+  await expect(apiRequest('/auth/me')).rejects.toMatchObject({code:'SESSION_REVOKED'});
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(await getRefreshToken()).toBeNull();
+});
+it('preserves newer credentials when a delayed revocation arrives', async()=>{
+  send.mockImplementationOnce(async()=>{await saveTokens('new','next');return revoked();});
+  await expect(apiRequest('/auth/me')).rejects.toMatchObject({code:'SESSION_REVOKED'});
+  expect(await getRefreshToken()).toBe('next');
+});
+it('checks HTTP session state after WSS rejection and stops reconnecting on revocation', async()=>{
+  jest.useFakeTimers();
+  const original = global.WebSocket;
+  const ws:any={close:jest.fn()};
+  global.WebSocket=jest.fn(()=>ws) as any;
+  const client=new WorkerSocket(workerOrigin);
+  try {
+    await jest.advanceTimersByTimeAsync(1);
+    send.mockResolvedValueOnce(revoked());
+    ws.onclose({code:4001});
+    await jest.advanceTimersByTimeAsync(35000);
+    expect(send.mock.calls.map(args=>args[0])).toEqual([API_BASE_URL+'/auth/me']);
+    expect(global.WebSocket).toHaveBeenCalledTimes(1);
+    expect(await getRefreshToken()).toBeNull();
+  } finally { client.disconnect(); global.WebSocket=original; }
+});
 it('restores a session through one refresh and retries authorization',async()=>{
   send.mockResolvedValueOnce(response(401)).mockResolvedValueOnce(response(200,{
     accessToken:'rotated', refreshToken:'renewed',

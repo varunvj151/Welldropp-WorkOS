@@ -26,7 +26,7 @@ The owner has no always-on gateway and requires zero cost. [Cloudflare dedicated
 
 ## Evidence and commands
 
-102 local tests passed across backend Vitest (57), Worker/Miniflare (12) and Expo Jest (33). Backend compilation, Worker typecheck and dry run, and mobile typecheck passed. New checks cover Atlas URI constraints, delayed logout after device reassignment, queued credential writes, stale FCM OAuth recovery, scheduled recovery and two-account pilot sessions. FCM delivery is simulated. No physical Android device was tested. See [results](PRODUCTION_TEST_REPORT.md).
+106 local tests passed across backend Vitest (58), Worker/Miniflare (12) and Expo Jest (36). Backend compilation, Worker typecheck and dry run, and mobile typecheck passed. New checks cover Atlas URI constraints, delayed logout after device reassignment, queued credential writes, stale FCM OAuth recovery, scheduled recovery and two-account pilot sessions. FCM accepted live validation only. Device delivery remains unverified. No physical Android device was tested. See [results](PRODUCTION_TEST_REPORT.md).
 
 From the repository root with Node 24, installed lockfile dependencies and the cached test binary, rerun only affected suites.
 
@@ -43,7 +43,7 @@ npm.cmd --prefix backend run edge:test
 npm.cmd --prefix mobile test -- --runInBand
 ```
 
-After the host is verified, supply `PILOT_ADMIN_ID`, `PILOT_ADMIN_PASSWORD`, `PILOT_WORKER_ID`, `PILOT_WORKER_PASSWORD` and `PILOT_TASK_ID` privately to Node only. Use two dedicated synthetic users and a shared pilot task ObjectId. Run `node backend/edge/pilot.mjs` with the two public endpoint variables. This creates sessions and audit entries, checks readiness, role denial, profile and shared task reads, refresh, WSS reconnect, logout and revocation. The same pilot logic passed against Miniflare. Hosted execution is pending.
+After the host is verified, supply `PILOT_ADMIN_ID`, `PILOT_ADMIN_PASSWORD`, `PILOT_WORKER_ID`, `PILOT_WORKER_PASSWORD`, `PILOT_TASK_ID` and `PILOT_RESTRICTED_TASK_ID` privately to Node only. Use two dedicated synthetic users and two distinct synthetic task ObjectIds. The shared task should reference a dependency visible only to the administrator. Run `node backend/edge/pilot.mjs` with the two public endpoint variables. This creates sessions and audit entries, checks readiness, role denial, profile and shared task reads, refresh, WSS reconnect, logout and revocation. The same pilot logic passed against Miniflare. Hosted execution is pending.
 
 Before release verify hosted assignment, update, concurrent submission and review, real events, deactivation, private upload/download and cross-account denial, service restart, missed jobs, network interruption and two-device FCM delivery. Use isolated fixtures. Check UI loading, offline queues, notification taps and permission prompts. Record results and the exact accepted Git revision.
 

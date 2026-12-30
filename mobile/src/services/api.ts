@@ -144,7 +144,11 @@ export async function apiRequest<T = unknown>(
         : undefined,
   }, captured);
 
-  if (resp.status === 401 && !options.skipAuth && !isRetry) {
+  // A revoked session has no usable refresh token. Replaying it can trigger
+  // the server's reuse protection and revoke other devices for this user.
+  const rejection = resp.status === 401 ? await resp.json().catch(() => null) : null;
+  assertCurrent(captured);
+  if (resp.status === 401 && !options.skipAuth && !isRetry && rejection?.error?.code !== 'SESSION_REVOKED') {
     const current = await getAccessToken();
     assertCurrent(captured);
     const newToken = current && current !== token ? current : await refreshAccessToken();
@@ -159,19 +163,18 @@ export async function apiRequest<T = unknown>(
     assertCurrent(captured);
     return bytes as T;
   }
-  if (options.rawText) {
-    if (!resp.ok) {
-      throw new ApiError(resp.status, 'Request failed', 'HTTP_ERROR');
-    }
+  if (options.rawText && resp.ok) {
     const text = await resp.text();
     assertCurrent(captured);
     return text as unknown as T;
   }
 
-  const json = await resp.json().catch(() => null);
+  const json = resp.status === 401 ? rejection : await resp.json().catch(() => null);
   assertCurrent(captured);
   if (!resp.ok) {
-    if (!options.skipAuth && (json?.error?.code === 'ACCOUNT_DEACTIVATED' || resp.status === 401)) {
+    if (!options.skipAuth && (json?.error?.code === 'ACCOUNT_DEACTIVATED' || resp.status === 401)
+        && token === await getAccessToken()) {
+      assertCurrent(captured);
       await clearTokens();
       if (captured === session()) onSessionExpired?.();
     }

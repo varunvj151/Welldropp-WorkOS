@@ -20,6 +20,18 @@ const submit = (id: string, key: string, attachments: object[] = []) =>
 const review = (id: string, decision = 'APPROVE') =>
   f.post(0, '/tasks/' + id + '/review', { decision, qualityRating: decision === 'APPROVE' ? 'EXCELLENT' : 'NOT_ACCEPTED' });
 
+it('limits dependency details to visible tasks and keeps private IDs out of worker lists', async () => {
+  const hidden = await f.task(8, { title: 'Restricted dependency' });
+  const visible = await f.task(8, { reviewerId: f.users[7]._id });
+  const parent = await f.task(7, { dependencyIds: [hidden._id, visible._id] });
+  const detail = async (who: number) => (await f.api(who, '/tasks/' + parent.id).expect(200)).body.data.task;
+  expect((await detail(7)).dependencyIds.map((d: {_id:string}) => d._id)).toEqual([visible.id]);
+  expect((await detail(0)).dependencyIds).toHaveLength(2);
+  const list = await f.api(7, '/tasks?search=' + parent.taskId).expect(200);
+  expect(list.body.data.items[0].id).toBe(parent.id);
+  expect(JSON.stringify(list.body)).not.toContain(hidden.id);
+});
+
 it('matches overdue dashboard assignments without exposing unrelated or protected work', async () => {
   const opts = { title: 'Due filter check', overdueAlertSent: true, deadline: new Date(Date.now() - 60000) };
   const due = await f.task(7, opts);

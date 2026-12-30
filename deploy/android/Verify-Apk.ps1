@@ -12,6 +12,13 @@ if ($signers.Count -ne 1 -or $signers[0] -ne "Signer #1 certificate SHA-256 dige
   throw 'Unexpected APK signing identity'
 }
 $badging = & "$Tools\aapt.exe" dump badging $file.FullName
+if ($LASTEXITCODE -ne 0) { throw 'APK inspection failed' }
+foreach ($permission in 'INTERNET','POST_NOTIFICATIONS') {
+  if (!($badging -cmatch "^uses-permission: name='android\.permission\.$permission'$")) {
+    throw "Missing or limited $permission permission"
+  }
+}
+if (!($badging -cmatch "^native-code: .*'arm64-v8a'")) { throw 'Missing ARM64 native libraries' }
 if ($LASTEXITCODE -ne 0 -or $badging[0] -cnotmatch "^package: name='com\.welldropp\.workos' versionCode='2' versionName='1\.0\.1'" -or
     $badging -match 'application-debuggable|android\.permission\.(SYSTEM_ALERT_WINDOW|RECORD_AUDIO|CAMERA|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE)') {
   throw 'Unexpected package, version or Android permissions'
@@ -26,7 +33,7 @@ $origin = node -p "require(process.argv[1]).releaseOrigin" "$PSScriptRoot\..\..\
 if ($LASTEXITCODE -ne 0 -or !$origin -or $origin -cnotmatch '^https://[a-z0-9.-]+$') { throw 'Invalid release origin' }
 $archive = [IO.Compression.ZipFile]::OpenRead($file.FullName)
 try {
-  if ($archive.Entries.FullName -match '(^|/)(\.env($|\.)|.*\.(p12|pem|jks|keystore|pfx)$|.*firebase-adminsdk.*\.json$)') {
+  if ($archive.Entries.FullName -match '(^|/)(\.env($|\.)|google-services\.json$|.*\.(p12|pem|jks|keystore|pfx|dpapi)$|.*firebase-adminsdk.*\.json$)') {
     throw 'Private configuration file in APK'
   }
   $bundle = $archive.GetEntry('assets/index.android.bundle')

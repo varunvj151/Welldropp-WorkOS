@@ -208,9 +208,12 @@ test('two independent pilot sessions rotate credentials and read the same task',
   const worker = await db.collection('users').findOne({role:'WORKER'});
   const project = await db.collection('projects').insertOne({projectId:'P2',name:'Pilot',ownerId:admin._id,
     contributorIds:[worker._id]});
+  const restricted = await db.collection('tasks').insertOne({title:'Restricted pilot',taskId:'PILOT-2',
+    projectId:project.insertedId,createdBy:admin._id,assigneeIds:[admin._id],status:'ASSIGNED'});
   const task = await db.collection('tasks').insertOne({title:'Pilot',taskId:'PILOT-1',projectId:project.insertedId,
-    createdBy:admin._id,assigneeIds:[worker._id],status:'ASSIGNED'});
-  await pilot(request,socket,{ADMIN:{identifier:'ADMIN',password},WORKER:{identifier:'WORKER',password}},String(task.insertedId));
+    createdBy:admin._id,assigneeIds:[worker._id],dependencyIds:[restricted.insertedId],status:'ASSIGNED'});
+  await pilot(request,socket,{ADMIN:{identifier:'ADMIN',password},WORKER:{identifier:'WORKER',password}},
+    String(task.insertedId),String(restricted.insertedId));
 });
 test('late device removal and logout cannot unregister a newer session',async()=>{
   const first=await login('WORKER'), second=await login('WORKER');
