@@ -31,7 +31,7 @@ import {
   ProgressBar,
   SectionHeader,
 } from '../../src/components/ui/CoreUI';
-import { downloadAttachment, apiRequest } from '../../src/services/api';
+import { downloadAttachment, apiRequest, peekCachedGet } from '../../src/services/api';
 
 import { enqueueMutation } from '../../src/services/offlineQueue';
 import { useSocketEvents } from '../../src/services/socket';
@@ -82,11 +82,13 @@ export default function TaskDetailScreen() {
   const { showSuccess, showError, showToast } = useToast();
   const isAdmin = user?.role === 'ADMIN';
 
-  const [detail, setDetail] = useState<TaskDetailPayload | null>(null);
-  const [loading, setLoading] = useState(true);
+  const cachedInitial = id ? peekCachedGet<TaskDetailPayload>(`/tasks/${id}`) : null;
+  const [detail, setDetail] = useState<TaskDetailPayload | null>(cachedInitial);
+  const [loading, setLoading] = useState(!cachedInitial);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
 
   const [commentText, setCommentText] = useState('');
   const [subtaskText, setSubtaskText] = useState('');
@@ -202,14 +204,15 @@ export default function TaskDetailScreen() {
 
   const load = useCallback(async (isPull = false) => {
     if (!id) return;
-    if (isPull) setRefreshing(true);
+    const cached = peekCachedGet<TaskDetailPayload>(`/tasks/${id}`);
+    if (isPull || cached) setRefreshing(isPull);
     else setLoading(true);
     setError('');
     try {
       const res = await apiRequest<TaskDetailPayload>(`/tasks/${id}`);
       setDetail(res);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load task');
+      if (!cached) setError(err instanceof Error ? err.message : 'Unable to load task');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -519,6 +522,24 @@ export default function TaskDetailScreen() {
         subtitle={projectObj?.name || ''}
         showBack
         onBack={handleBack}
+        rightAction={
+          isAdmin && task ? (
+            <Pressable
+              onPress={() => setActionsMenuOpen(true)}
+              hitSlop={10}
+              accessibilityLabel="Task options"
+              style={[
+                styles.morePill,
+                {
+                  backgroundColor: palette.surfaceMuted,
+                  borderColor: palette.glassBorder,
+                },
+              ]}
+            >
+              <Ionicons name="ellipsis-horizontal" size={20} color={palette.textPrimary} />
+            </Pressable>
+          ) : undefined
+        }
       />
 
       {loading && !detail ? (
@@ -574,7 +595,7 @@ export default function TaskDetailScreen() {
             </View>
           </GlassSurface>
 
-          {/* Action Bar (Role-aware!) */}
+          {/* Action Bar (Apple-style hierarchy: primary action + subtle secondary pills; admin actions in header ••• sheet) */}
           <View style={styles.actionRow}>
             {task.status === 'ASSIGNED' ? (
               <Button title="Accept" icon="checkmark" onPress={() => void updateProgress({ status: 'ACCEPTED' })} style={{ flex: 1 }} />
@@ -591,20 +612,25 @@ export default function TaskDetailScreen() {
           </View>
 
           {!['COMPLETED', 'CANCELLED'].includes(task.status) ? (
-            <View style={[styles.actionRow, { marginTop: 8 }]}>
-              <Button title="Report Blocker" variant="outline" size="sm" icon="warning-outline" onPress={() => setBlockerModal(true)} style={{ flex: 1 }} />
-              <Button title="Extend Deadline" variant="secondary" size="sm" icon="calendar-outline" onPress={() => setExtModal(true)} style={{ flex: 1 }} />
-            </View>
-          ) : null}
-
-          {isAdmin ? (
-            <View style={[styles.actionRow, { marginTop: 8, flexWrap: 'wrap' }]}>
-              <Button title="Edit" variant="secondary" size="sm" icon="create-outline" onPress={() => void openEditModal()} style={{ flex: 1 }} />
-              <Button title="Duplicate" variant="secondary" size="sm" icon="copy-outline" onPress={() => void duplicateTask()} style={{ flex: 1 }} />
-              {!['COMPLETED', 'CANCELLED'].includes(task.status) ? (
-                <Button title="Cancel" variant="outline" size="sm" icon="ban-outline" onPress={cancelTask} style={{ flex: 1 }} />
-              ) : null}
-              <Button title="Delete" variant="danger" size="sm" icon="trash-outline" onPress={deleteTask} style={{ flex: 1 }} />
+            <View style={styles.quickActionRow}>
+              <Pressable
+                onPress={() => setBlockerModal(true)}
+                style={[styles.quickActionPill, { backgroundColor: palette.surfaceMuted, borderColor: palette.borderSubtle }]}
+              >
+                <Ionicons name="warning-outline" size={16} color={palette.warning} />
+                <Text style={[Typography.caption, { color: palette.textPrimary, fontWeight: '600' }]}>
+                  Report Blocker
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setExtModal(true)}
+                style={[styles.quickActionPill, { backgroundColor: palette.surfaceMuted, borderColor: palette.borderSubtle }]}
+              >
+                <Ionicons name="calendar-outline" size={16} color={palette.primary} />
+                <Text style={[Typography.caption, { color: palette.textPrimary, fontWeight: '600' }]}>
+                  Extend Deadline
+                </Text>
+              </Pressable>
             </View>
           ) : null}
 
@@ -914,6 +940,81 @@ export default function TaskDetailScreen() {
         sprints={metaSprints}
         existingCategories={task?.category ? [task.category] : []}
       />
+      {/* Apple-style Task Options Action Sheet */}
+      <Modal
+        transparent
+        visible={actionsMenuOpen}
+        animationType="fade"
+        onRequestClose={() => setActionsMenuOpen(false)}
+      >
+        <Pressable
+          style={[styles.actionSheetBackdrop, { backgroundColor: palette.overlay }]}
+          onPress={() => setActionsMenuOpen(false)}
+        >
+          <View style={styles.actionSheetContainer}>
+            <View style={[styles.actionSheetGroup, { backgroundColor: palette.surfaceElevated, borderColor: palette.glassBorder }]}>
+              {task ? (
+                <View style={[styles.actionSheetHeader, { borderBottomColor: palette.borderSubtle }]}>
+                  <Text style={[Typography.micro, { color: palette.textTertiary, letterSpacing: 0.6 }]}>
+                    {task.taskId}
+                  </Text>
+                  <Text style={[Typography.caption, { color: palette.textSecondary, marginTop: 2 }]} numberOfLines={1}>
+                    {task.title}
+                  </Text>
+                </View>
+              ) : null}
+              <Pressable
+                style={[styles.actionSheetItem, { borderBottomColor: palette.borderSubtle }]}
+                onPress={() => {
+                  setActionsMenuOpen(false);
+                  void openEditModal();
+                }}
+              >
+                <Ionicons name="create-outline" size={20} color={palette.primary} />
+                <Text style={[Typography.bodySemi, { color: palette.textPrimary }]}>Edit Task</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.actionSheetItem, { borderBottomColor: palette.borderSubtle }]}
+                onPress={() => {
+                  setActionsMenuOpen(false);
+                  void duplicateTask();
+                }}
+              >
+                <Ionicons name="copy-outline" size={20} color={palette.primary} />
+                <Text style={[Typography.bodySemi, { color: palette.textPrimary }]}>Duplicate Task</Text>
+              </Pressable>
+              {task && !['COMPLETED', 'CANCELLED'].includes(task.status) ? (
+                <Pressable
+                  style={[styles.actionSheetItem, { borderBottomColor: palette.borderSubtle }]}
+                  onPress={() => {
+                    setActionsMenuOpen(false);
+                    cancelTask();
+                  }}
+                >
+                  <Ionicons name="ban-outline" size={20} color={palette.warning} />
+                  <Text style={[Typography.bodySemi, { color: palette.warning }]}>Cancel Task</Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                style={[styles.actionSheetItem, { borderBottomWidth: 0 }]}
+                onPress={() => {
+                  setActionsMenuOpen(false);
+                  deleteTask();
+                }}
+              >
+                <Ionicons name="trash-outline" size={20} color={palette.danger} />
+                <Text style={[Typography.bodySemi, { color: palette.danger }]}>Delete Task</Text>
+              </Pressable>
+            </View>
+            <Pressable
+              style={[styles.actionSheetCancel, { backgroundColor: palette.surfaceElevated, borderColor: palette.glassBorder }]}
+              onPress={() => setActionsMenuOpen(false)}
+            >
+              <Text style={[Typography.bodySemi, { color: palette.primary }]}>Cancel</Text>
+            </Pressable>
+          </View>
+        </Pressable>
+      </Modal>
     </AmbientBackdrop>
   );
 }
@@ -921,7 +1022,63 @@ export default function TaskDetailScreen() {
 const styles = StyleSheet.create({
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   metaGrid: { flexDirection: 'row', justifyContent: 'space-between', marginTop: Spacing.md },
-  actionRow: { flexDirection: 'row', gap: 8 },
+  actionRow: { flexDirection: 'row', gap: 10 },
+  quickActionRow: { flexDirection: 'row', gap: 10, marginTop: 10 },
+  quickActionPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    borderRadius: Radii.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  morePill: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  actionSheetBackdrop: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    padding: Spacing.md,
+    paddingBottom: Spacing.xxl,
+  },
+  actionSheetContainer: {
+    gap: 10,
+  },
+  actionSheetGroup: {
+    borderRadius: Radii.xl,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
+  actionSheetHeader: {
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: Spacing.lg,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  actionSheetItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingVertical: 15,
+    paddingHorizontal: Spacing.lg,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  actionSheetCancel: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 15,
+    borderRadius: Radii.xl,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
   checkRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8 },
   commentBox: { paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },
   modalBg: { flex: 1, justifyContent: 'flex-end' },

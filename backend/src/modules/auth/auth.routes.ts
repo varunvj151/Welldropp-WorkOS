@@ -52,14 +52,16 @@ const updateProfileSchema = z.object({
 });
 
 async function sanitizeUserResponse(userId: string) {
-  const user = await User.findById(userId)
-    .populate('departmentId', 'code name')
-    .populate('positionId', 'code title level')
-    .lean();
+  const [user, memberships] = await Promise.all([
+    User.findById(userId)
+      .populate('departmentId', 'code name')
+      .populate('positionId', 'code title level')
+      .lean(),
+    TeamMembership.find({ userId, active: true })
+      .populate('teamId', 'code name focusArea')
+      .lean(),
+  ]);
   if (!user) return null;
-  const memberships = await TeamMembership.find({ userId, active: true })
-    .populate('teamId', 'code name focusArea')
-    .lean();
   return {
     id: String(user._id),
     empId: user.empId,
@@ -140,7 +142,7 @@ router.post(
     );
     if (!saved.matchedCount) throw new AppError(401, 'Sign in again', 'SESSION_REVOKED');
 
-    await logAudit({
+    void logAudit({
       req,
       actorId: String(user._id),
       actorRole: user.role,
@@ -149,7 +151,7 @@ router.post(
       entityType: 'User',
       entityId: String(user._id),
       summary: `${user.fullName} (${user.empId}) signed in`,
-    });
+    }).catch(() => {});
 
     const profile = await sanitizeUserResponse(String(user._id));
     res.json({

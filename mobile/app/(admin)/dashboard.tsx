@@ -1,11 +1,11 @@
 import { router, useFocusEffect } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BarChart } from '../../src/components/charts/Charts';
 import { AmbientBackdrop, GlassCard, GlassPillButton } from '../../src/components/glass/GlassComponents';
 import { Badge, Card, ErrorState, SectionHeader } from '../../src/components/ui/CoreUI';
-import { apiRequest } from '../../src/services/api';
+import { apiRequest, peekCachedGet } from '../../src/services/api';
 import { useSocketEvents } from '../../src/services/socket';
 import { useAuth } from '../../src/store/AuthContext';
 import { Radii, Spacing, Typography } from '../../src/theme/tokens';
@@ -33,33 +33,30 @@ export default function AdminDashboardScreen() {
   const { palette } = useTheme();
   const { user, unreadCount } = useAuth();
   const insets = useSafeAreaInsets();
-  const [data, setData] = useState<AdminDashboard | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<AdminDashboard | null>(() => peekCachedGet<AdminDashboard>('/reports/admin-dashboard'));
+  const [loading, setLoading] = useState(() => !peekCachedGet<AdminDashboard>('/reports/admin-dashboard'));
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
 
   const load = useCallback(async (isPull = false) => {
-    if (isPull) setRefreshing(true);
+    const cached = peekCachedGet<AdminDashboard>('/reports/admin-dashboard');
+    if (isPull || cached) setRefreshing(isPull);
     else setLoading(true);
     setError('');
     try {
       const res = await apiRequest<AdminDashboard>('/reports/admin-dashboard');
       setData(res);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load dashboard');
+      if (!cached) setError(err instanceof Error ? err.message : 'Unable to load dashboard');
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
   }, []);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-
   useFocusEffect(
     useCallback(() => {
-      void load(true);
+      void load(false);
     }, [load])
   );
 

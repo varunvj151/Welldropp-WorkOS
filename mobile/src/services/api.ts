@@ -46,6 +46,35 @@ let refreshPromise: Promise<string | null> | null = null;
 let refreshOwner: ReturnType<typeof session> | null = null;
 let onSessionExpired: (() => void) | null = null;
 
+// Session-scoped in-memory GET cache & in-flight deduplication.
+// Never shared across users; automatically cleared when session owner changes
+// and invalidated on any write mutation.
+const GET_CACHE_MAX_AGE_MS = 5 * 60 * 1000;
+const getCache = new Map<string, { data: unknown; ts: number }>();
+const inflightGets = new Map<string, Promise<unknown>>();
+let cacheOwner: ReturnType<typeof session> | null = null;
+
+function syncCacheOwner(owner: ReturnType<typeof session>) {
+  if (cacheOwner !== owner) {
+    getCache.clear();
+    inflightGets.clear();
+    cacheOwner = owner;
+  }
+}
+
+export function clearApiCache(): void {
+  getCache.clear();
+  inflightGets.clear();
+}
+
+export function peekCachedGet<T = unknown>(path: string): T | null {
+  const owner = session();
+  syncCacheOwner(owner);
+  const hit = getCache.get(path);
+  if (!hit || Date.now() - hit.ts > GET_CACHE_MAX_AGE_MS) return null;
+  return hit.data as T;
+}
+
 export function setSessionExpiredListener(cb: () => void) {
   onSessionExpired = cb;
 }
@@ -125,6 +154,15 @@ export async function apiRequest<T = unknown>(
   isRetry = false
 ): Promise<T> {
   const captured = session();
+  syncCacheOwner(captured);
+  const method = options.method || 'GET';
+  const cacheable = method === 'GET' && !options.skipAuth && !options.binary && !options.rawText && !isRetry;
+  if (cacheable) {
+    const existing = inflightGets.get(path);
+    if (existing) return existing as Promise<T>;
+  }
+
+  const run = async (): Promise<T> => {
   const token = options.skipAuth ? null : await getAccessToken();
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
 
@@ -135,7 +173,7 @@ export async function apiRequest<T = unknown>(
   };
 
   const resp = await send(path, {
-    method: options.method || 'GET',
+    method,
     headers,
     body: isFormData
       ? (options.body as FormData)
@@ -192,5 +230,20 @@ export async function apiRequest<T = unknown>(
   // An interrupted 2xx response is not a durable acknowledgement for queued work.
   if (resp.status !== 204 && (!json || json.success === false || !('data' in json)))
     throw new ApiError(502, 'Incomplete server response', 'INCOMPLETE_RESPONSE');
+  if (cacheable) {
+    getCache.set(path, { data: json?.data, ts: Date.now() });
+  } else if (method !== 'GET') {
+    getCache.clear();
+  }
   return json?.data as T;
+  };
+
+  if (cacheable) {
+    const promise = run().finally(() => {
+      if (inflightGets.get(path) === promise) inflightGets.delete(path);
+    });
+    inflightGets.set(path, promise);
+    return promise;
+  }
+  return run();
 }

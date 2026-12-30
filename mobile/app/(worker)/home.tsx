@@ -27,7 +27,7 @@ import {
   ProgressBar,
   SectionHeader,
 } from '../../src/components/ui/CoreUI';
-import { apiRequest } from '../../src/services/api';
+import { apiRequest, peekCachedGet } from '../../src/services/api';
 import { cacheData, getCachedData } from '../../src/services/offlineQueue';
 import { useSocketEvents } from '../../src/services/socket';
 import { useAuth } from '../../src/store/AuthContext';
@@ -63,14 +63,15 @@ export default function WorkerHomeScreen() {
   const { isConnected, pendingSyncCount, triggerSync } = useNetwork();
   const insets = useSafeAreaInsets();
 
-  const [data, setData] = useState<WorkerDashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<WorkerDashboardData | null>(() => peekCachedGet<WorkerDashboardData>('/reports/worker-dashboard'));
+  const [loading, setLoading] = useState(() => !peekCachedGet<WorkerDashboardData>('/reports/worker-dashboard'));
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const latest = useRef(0);
 
   const load = useCallback(async (isPull = false) => {
-    if (isPull) setRefreshing(true);
+    const cachedMem = peekCachedGet<WorkerDashboardData>('/reports/worker-dashboard');
+    if (isPull || cachedMem) setRefreshing(isPull);
     else setLoading(true);
     setError('');
     const owner = session();
