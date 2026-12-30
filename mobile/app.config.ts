@@ -14,11 +14,15 @@ if (
 }
 
 const release = process.env.NODE_ENV === 'production' || process.env.EAS_BUILD_PROFILE === 'production';
+const otaExport = process.env.WORKOS_OTA_EXPORT === 'true';
 if (release) {
   require('./endpoints').validateEndpoints(process.env.EXPO_PUBLIC_API_URL, process.env.EXPO_PUBLIC_SOCKET_URL);
-  if (!hasGoogleServices || !JSON.parse(fs.readFileSync(googleServicesPath, 'utf8')).client?.some(
-    (c: any) => c.client_info?.android_client_info?.package_name === 'com.welldropp.workos'
-  )) throw new Error('Matching Firebase Android configuration required');
+  if (
+    !otaExport &&
+    (!hasGoogleServices || !JSON.parse(fs.readFileSync(googleServicesPath, 'utf8')).client?.some(
+      (c: any) => c.client_info?.android_client_info?.package_name === 'com.welldropp.workos'
+    ))
+  ) throw new Error('Matching Firebase Android configuration required');
 }
 
 export default ({ config }: ConfigContext): ExpoConfig => ({
