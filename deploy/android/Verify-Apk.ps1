@@ -33,8 +33,20 @@ $origin = node -p "require(process.argv[1]).releaseOrigin" "$PSScriptRoot\..\..\
 if ($LASTEXITCODE -ne 0 -or !$origin -or $origin -cnotmatch '^https://[a-z0-9.-]+$') { throw 'Invalid release origin' }
 $archive = [IO.Compression.ZipFile]::OpenRead($file.FullName)
 try {
-  if ($archive.Entries.FullName -match '(^|/)(\.env($|\.)|google-services\.json$|.*\.(p12|pem|jks|keystore|pfx|dpapi)$|.*firebase-adminsdk.*\.json$)') {
-    throw 'Private configuration file in APK'
+  $flagged = @($archive.Entries.FullName | Where-Object {
+    $_ -match '(^|/)(\.env($|\.)|google-services\.json$|.*\.(p12|pem|jks|keystore|pfx|dpapi)$|.*firebase-adminsdk.*\.json$)'
+  })
+  # Allow only Expo Updates' public root CA certificate (never private keys).
+  foreach ($entryName in $flagged) {
+    if ($entryName -ceq 'assets/expo-root.pem') {
+      $certReader = [IO.StreamReader]::new($archive.GetEntry($entryName).Open(), [Text.Encoding]::ASCII, $false)
+      try { $certText = $certReader.ReadToEnd() } finally { $certReader.Dispose() }
+      if ($certText -notmatch '-----BEGIN CERTIFICATE-----' -or $certText -match 'PRIVATE KEY') {
+        throw 'Unexpected content in assets/expo-root.pem'
+      }
+      continue
+    }
+    throw "Private configuration file in APK: $entryName"
   }
   $bundle = $archive.GetEntry('assets/index.android.bundle')
   if (!$bundle -or $bundle.Length -gt 64MB) { throw 'Missing or oversized Android bundle' }

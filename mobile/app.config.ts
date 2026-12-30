@@ -5,6 +5,14 @@ import path from 'path';
 const googleServicesPath = path.resolve(__dirname, 'google-services.json');
 const hasGoogleServices = fs.existsSync(googleServicesPath);
 
+const easProjectId = (process.env.EXPO_PUBLIC_EAS_PROJECT_ID || '').trim();
+if (
+  easProjectId &&
+  !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(easProjectId)
+) {
+  throw new Error('EXPO_PUBLIC_EAS_PROJECT_ID must be a valid EAS project UUID');
+}
+
 const release = process.env.NODE_ENV === 'production' || process.env.EAS_BUILD_PROFILE === 'production';
 if (release) {
   require('./endpoints').validateEndpoints(process.env.EXPO_PUBLIC_API_URL, process.env.EXPO_PUBLIC_SOCKET_URL);
@@ -22,6 +30,17 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   scheme: 'welldroppworkos',
   userInterfaceStyle: 'automatic',
   icon: './assets/icon.png',
+  // Fingerprint hashes native code, plugins, SDK version and native deps so
+  // incompatible native changes are never delivered over OTA to an existing APK.
+  runtimeVersion: {
+    policy: 'fingerprint',
+  },
+  updates: {
+    enabled: Boolean(easProjectId),
+    checkAutomatically: 'ON_LOAD',
+    fallbackToCacheTimeout: 0,
+    ...(easProjectId ? { url: `https://u.expo.dev/${easProjectId}` } : {}),
+  },
   android: {
     package: 'com.welldropp.workos',
     versionCode: 2,
@@ -89,7 +108,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     socketUrl: process.env.EXPO_PUBLIC_SOCKET_URL,
     fcmConfigured: hasGoogleServices,
     eas: {
-      projectId: process.env.EXPO_PUBLIC_EAS_PROJECT_ID || '',
+      projectId: easProjectId,
     },
   },
 });
