@@ -2,7 +2,7 @@
 
 30 December 2026 · branch `feature/cloudflare-production-migration` · implementation through 6207ca1. Work is local. Do not push, merge, activate billing, replace the signing key or modify employee data.
 
-**No production API or WSS endpoint exists. No release APK exists.** The intended Worker name is `welldropp-workos-api`. The candidate origin in `mobile/endpoints.js` is unverified. Public routes and previews are off. Keep production mobile variables unset until ownership, routing and TLS are verified.
+**No production API or WSS endpoint exists. No release APK exists.** The intended Worker name is `welldropp-workos`. The candidate origin in `mobile/endpoints.js` is unverified. Public routes and previews are off. Keep production mobile variables unset until ownership, routing and TLS are verified.
 
 ## Infrastructure boundary
 

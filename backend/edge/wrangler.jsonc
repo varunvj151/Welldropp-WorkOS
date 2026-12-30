@@ -1,6 +1,6 @@
 {
   "$schema": "../node_modules/wrangler/config-schema.json",
-  "name": "welldropp-workos-api",
+  "name": "welldropp-workos",
   "main": "dist/worker.mjs",
   "no_bundle": true,
   "compatibility_date": "2026-12-29",

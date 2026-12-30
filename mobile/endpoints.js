@@ -1,5 +1,5 @@
 // Intended account and Worker only. This constant does not configure a live URL.
-const workerOrigin = 'https://welldropp-workos-api.varunvj151.workers.dev';
+const workerOrigin = 'https://welldropp-workos.varunvj151.workers.dev';
 // Pin only after ownership, TLS and hosted acceptance. Never select via user input.
 const fixedOrigin = '';
 const releaseOrigin = fixedOrigin || workerOrigin;
