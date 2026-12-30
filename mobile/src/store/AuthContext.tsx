@@ -2,6 +2,7 @@ import { setSessionOwner, session } from '../services/session';
 import * as Notifications from 'expo-notifications';
 import { router } from 'expo-router';
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { AppState } from 'react-native';
 import { apiRequest, setSessionExpiredListener } from '../services/api';
 import {
   clearTokens,
@@ -46,19 +47,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
-  const setupRealtimeAndPush = useCallback(
+  const attachRealtime = useCallback(
     async (profile: UserProfile) => {
-      setSessionOwner(profile.mustChangePassword ? '' : profile.id);
       const owner = session();
-      if (profile.mustChangePassword) return;
-      await registerForPushNotificationsAsync().catch(() => {});
-      if (owner !== session()) return;
-      await refreshUnreadCount();
-      if (owner !== session()) return;
-
+      if (profile.mustChangePassword || profile.id !== owner.userId) return;
       const sock = await connectSocket();
-      if (sock) {
-        sock.off('notification:new');
+      if (sock && session() === owner) {
         sock.on(
           'notification:new',
           (payload: { notification: NotificationItem; unreadCount: number }) => {
@@ -89,15 +83,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 body: n.body,
                 tone,
                 urgentPopup: urgent,
-                onPress: target ? () => router.push(target as never) : undefined,
+                onPress: target ? () => { if (owner === session()) router.push(target as never); } : undefined,
               });
             }
           }
         );
       }
     },
-    [refreshUnreadCount, showToast]
+    [showToast]
   );
+
+  const setupRealtimeAndPush = useCallback((profile: UserProfile) => {
+    disconnectSocket();
+    setSessionOwner(profile.mustChangePassword ? '' : profile.id);
+    if (profile.mustChangePassword) return;
+    // A permission prompt or an unavailable push provider must not block login.
+    void attachRealtime(profile).catch(() => {});
+    void refreshUnreadCount();
+    void registerForPushNotificationsAsync().catch(() => {});
+  }, [attachRealtime, refreshUnreadCount]);
 
   useEffect(() => {
     if (!user || user.mustChangePassword || !Notifications.addPushTokenListener) return;
@@ -116,6 +120,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return null;
     }
   }, []);
+
+  useEffect(() => {
+    if (loading || !user || user.mustChangePassword) return;
+    const owner = session();
+    let previous = AppState.currentState;
+    const listener = AppState.addEventListener('change', next => {
+      const resumed = previous !== 'active' && next === 'active';
+      previous = next;
+      if (!resumed || owner !== session()) return;
+      // A suspended Android socket can still appear open after the network changes.
+      disconnectSocket();
+      void attachRealtime(user).catch(() => {});
+      void refreshUser();
+      void refreshUnreadCount();
+    });
+    return () => listener.remove();
+  }, [user, loading, attachRealtime, refreshUser, refreshUnreadCount]);
 
   useEffect(() => {
     setSessionExpiredListener(() => {

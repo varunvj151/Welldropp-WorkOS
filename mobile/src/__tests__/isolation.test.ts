@@ -3,7 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { io } from 'socket.io-client';
 import { apiRequest, downloadAttachment, refreshAccessToken, API_BASE_URL } from '../services/api';
 import { clearTokens, getAccessToken, getRefreshToken, saveTokens } from '../services/authStorage';
-import { setSessionOwner } from '../services/session';
+import { screenAccess, setSessionOwner } from '../services/session';
 import { cacheData, getCachedData, getOfflineQueue, enqueueMutation, flushOfflineQueue } from '../services/offlineQueue';
 import { connectSocket, disconnectSocket } from '../services/socket';
 import { validateEndpoints, workerOrigin } from '../../endpoints';
@@ -232,4 +232,14 @@ it('does not share an in-flight refresh between accounts', async () => {
   release(response(401));
   await expect(old).rejects.toThrow('Account changed');
   expect(await getRefreshToken()).toBe('rotated');
+});
+
+it('blocks protected routes during restoration and forced password change', () => {
+  const denied = {admin:false, worker:false, shared:false};
+  expect(screenAccess(true,{role:'ADMIN'})).toEqual(denied);
+  expect(screenAccess(false,null)).toEqual(denied);
+  expect(screenAccess(false,{role:'ADMIN',mustChangePassword:true})).toEqual(denied);
+  expect(screenAccess(false,{role:'unknown'})).toEqual(denied);
+  expect(screenAccess(false,{role:'ADMIN'})).toEqual({admin:true,worker:false,shared:true});
+  expect(screenAccess(false,{role:'WORKER'})).toEqual({admin:false,worker:true,shared:true});
 });

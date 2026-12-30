@@ -20,6 +20,20 @@ const submit = (id: string, key: string, attachments: object[] = []) =>
 const review = (id: string, decision = 'APPROVE') =>
   f.post(0, '/tasks/' + id + '/review', { decision, qualityRating: decision === 'APPROVE' ? 'EXCELLENT' : 'NOT_ACCEPTED' });
 
+it('matches overdue dashboard assignments without exposing unrelated or protected work', async () => {
+  const opts = { title: 'Due filter check', overdueAlertSent: true, deadline: new Date(Date.now() - 60000) };
+  const due = await f.task(7, opts);
+  const review = await f.task(8, { ...opts, reviewerId: f.users[7]._id });
+  await f.task(8, opts);
+  await f.task(7, { ...opts, isApprovedLeaveProtected: true });
+  await f.task(7, { ...opts, status: 'BLOCKED' });
+  const path = '/tasks?overdue=true&search=Due%20filter';
+  const ids = async (query: string) => (await f.api(7, query).expect(200)).body.data.items
+    .map((row: {id:string}) => row.id).sort();
+  expect(await ids(path)).toEqual([due.id, review.id].sort());
+  expect(await ids(path + '&assignedOnly=true')).toEqual([due.id]);
+});
+
 it.each([2,5,10])('serializes %i concurrent retries and preserves one pending row', async n => {
   const t = await f.task();
   const key = randomUUID();

@@ -1,3 +1,4 @@
+import { validateSelection } from '../../src/services/evidence';
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
@@ -274,14 +275,16 @@ export default function TaskDetailScreen() {
   };
 
   const pickImage = async () => {
-    const res = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      quality: 0.8,
-      allowsMultipleSelection: true,
-    });
-    if (!res.canceled && res.assets.length > 0) {
-      try {
-        setBusy(true);
+    try {
+      setBusy(true);
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.8,
+        allowsMultipleSelection: true,
+      });
+      if (!res.canceled && res.assets.length > 0) {
+        assertCurrent(viewer);
+        validateSelection(uploadedFiles.length, res.assets.map(asset => asset.fileSize));
         for (const raw of res.assets) {
           const asset = raw as typeof raw & { file?: File };
           await uploadEvidenceAsset(
@@ -294,22 +297,24 @@ export default function TaskDetailScreen() {
         if (res.assets.length > 1) {
           showSuccess(`${res.assets.length} images attached`);
         }
-      } catch (err) {
-        showError('Upload failed', err instanceof Error ? err.message : 'Unable to upload image(s)');
-      } finally {
-        setBusy(false);
       }
+    } catch (err) {
+      if (session() === viewer) showError('Image attachment failed', err instanceof Error ? err.message : 'Unable to select or upload images');
+    } finally {
+      setBusy(false);
     }
   };
 
   const pickDocument = async () => {
-    const res = await DocumentPicker.getDocumentAsync({
-      copyToCacheDirectory: true,
-      multiple: true,
-    });
-    if (!res.canceled && res.assets.length > 0) {
-      try {
-        setBusy(true);
+    try {
+      setBusy(true);
+      const res = await DocumentPicker.getDocumentAsync({
+        copyToCacheDirectory: true,
+        multiple: true,
+      });
+      if (!res.canceled && res.assets.length > 0) {
+        assertCurrent(viewer);
+        validateSelection(uploadedFiles.length, res.assets.map(asset => asset.size));
         for (const raw of res.assets) {
           const asset = raw as typeof raw & { file?: File };
           await uploadEvidenceAsset(
@@ -322,11 +327,11 @@ export default function TaskDetailScreen() {
         if (res.assets.length > 1) {
           showSuccess(`${res.assets.length} documents attached`);
         }
-      } catch (err) {
-        showError('Upload failed', err instanceof Error ? err.message : 'Unable to upload document(s)');
-      } finally {
-        setBusy(false);
       }
+    } catch (err) {
+      if (session() === viewer) showError('Document attachment failed', err instanceof Error ? err.message : 'Unable to select or upload documents');
+    } finally {
+      setBusy(false);
     }
   };
 

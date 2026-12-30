@@ -141,7 +141,7 @@ router.get(
       filter.$or = [
         { assigneeIds: req.user!.id },
         { primaryAssigneeId: req.user!.id },
-        { reviewerId: req.user!.id },
+        ...(req.query.assignedOnly === 'true' ? [] : [{ reviewerId: req.user!.id }]),
       ];
     }
 

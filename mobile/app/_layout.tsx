@@ -1,3 +1,4 @@
+import { screenAccess } from '../src/services/session';
 import * as Notifications from 'expo-notifications';
 import { router, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -19,10 +20,12 @@ const NotificationNavigationBridge: React.FC = () => {
 
   useEffect(() => {
     if (Platform.OS === 'web' || loading || !user || user.mustChangePassword) return;
+    let current = true;
 
     // Cold-start launch from terminated app notification tap
     Notifications.getLastNotificationResponseAsync()
       .then((response) => {
+        if (!current) return;
         const data = response?.notification?.request?.content?.data as
           | Record<string, unknown>
           | undefined;
@@ -45,7 +48,7 @@ const NotificationNavigationBridge: React.FC = () => {
       if (route) router.push(route as never);
     });
 
-    return () => sub.remove();
+    return () => { current = false; sub.remove(); };
   }, [loading, user]);
 
   return null;
@@ -53,6 +56,8 @@ const NotificationNavigationBridge: React.FC = () => {
 
 const RootNavigator: React.FC = () => {
   const { isDark, palette } = useTheme();
+  const { user, loading } = useAuth();
+  const access = screenAccess(loading, user);
   return (
     <>
       <StatusBar style={isDark ? 'light' : 'dark'} />
@@ -66,12 +71,18 @@ const RootNavigator: React.FC = () => {
       >
         <Stack.Screen name="index" />
         <Stack.Screen name="(auth)" />
-        <Stack.Screen name="(admin)" />
-        <Stack.Screen name="(worker)" />
-        <Stack.Screen name="task/[id]" />
-        <Stack.Screen name="project/[id]" />
-        <Stack.Screen name="notifications" />
-        <Stack.Screen name="leaderboard-view" />
+        <Stack.Protected guard={access.admin}>
+          <Stack.Screen name="(admin)" />
+        </Stack.Protected>
+        <Stack.Protected guard={access.worker}>
+          <Stack.Screen name="(worker)" />
+        </Stack.Protected>
+        <Stack.Protected guard={access.shared}>
+          <Stack.Screen name="task/[id]" />
+          <Stack.Screen name="project/[id]" />
+          <Stack.Screen name="notifications" />
+          <Stack.Screen name="leaderboard-view" />
+        </Stack.Protected>
       </Stack>
     </>
   );

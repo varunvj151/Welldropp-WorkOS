@@ -7,3 +7,10 @@ export const session = () => current;
 export function assertCurrent(captured: ReturnType<typeof session>) {
   if (captured !== current) throw new Error('Account changed. Sign in again.');
 }
+
+export function screenAccess(loading: boolean, user: { role: string; mustChangePassword?: boolean } | null) {
+  const ready = !loading && !!user && !user.mustChangePassword;
+  const admin = ready && user.role === 'ADMIN';
+  const worker = ready && user.role === 'WORKER';
+  return { admin, worker, shared: admin || worker };
+}

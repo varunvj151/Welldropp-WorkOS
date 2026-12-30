@@ -1,6 +1,6 @@
 import { session } from '../../src/services/session';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -33,6 +33,7 @@ import { formatShortDate, humanize, isOverdue, priorityTone, statusTone } from '
 const FILTERS = [
   { key: 'ALL', label: 'All', status: '' },
   { key: 'TODO', label: 'To Do', status: 'ASSIGNED,ACCEPTED,BACKLOG' },
+  { key: 'OVERDUE', label: 'Overdue', status: '' },
   { key: 'IN_PROGRESS', label: 'In Progress', status: 'IN_PROGRESS' },
   { key: 'BLOCKED', label: 'Blocked', status: 'BLOCKED' },
   { key: 'SUBMITTED', label: 'Submitted', status: 'SUBMITTED_FOR_REVIEW' },
@@ -51,9 +52,10 @@ export default function WorkerTasksScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const latest = useRef(0);
 
   useEffect(() => {
-    if (params.filter) setActiveFilter(params.filter);
+    setActiveFilter(FILTERS.find(f => f.key === params.filter)?.key ?? 'ALL');
   }, [params.filter]);
 
   const load = useCallback(
@@ -62,36 +64,46 @@ export default function WorkerTasksScreen() {
       else setLoading(true);
       setError('');
       const owner = session();
-        try {
+      const generation = ++latest.current;
+      const current = () => generation === latest.current && owner === session();
+      const unfiltered = activeFilter === 'ALL' && !search.trim();
+      try {
         const f = FILTERS.find((x) => x.key === activeFilter);
         const query = new URLSearchParams({ limit: '100' });
         if (f?.status) query.set('status', f.status);
+        if (activeFilter === 'OVERDUE') {
+          query.set('overdue', 'true');
+          query.set('assignedOnly', 'true');
+        }
         if (search.trim()) query.set('search', search.trim());
         const res = await apiRequest<{ items: TaskItem[] }>(`/tasks?${query.toString()}`);
+        if (!current()) return;
         setTasks(res.items || []);
-        if (activeFilter === 'ALL' && !search.trim()) {
-          await cacheData('worker_tasks', res.items || [], owner);
+        if (unfiltered) {
+          await cacheData('worker_tasks', res.items || [], owner).catch(() => {});
         }
       } catch (err) {
-        const cached = await getCachedData<TaskItem[]>('worker_tasks', owner);
-        if (cached) setTasks(cached.data);
-        else setError(err instanceof Error ? err.message : 'Unable to load tasks');
+        if (!current()) return;
+        const cached = unfiltered && !isConnected
+          ? await getCachedData<TaskItem[]>('worker_tasks', owner).catch(() => null) : null;
+        if (!current()) return;
+        setTasks(cached?.data ?? []);
+        if (!cached) setError(err instanceof Error ? err.message : 'Unable to load tasks');
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (current()) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
-    [activeFilter, search]
+    [activeFilter, search, isConnected]
   );
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   useFocusEffect(
     useCallback(() => {
-      void load(true);
-    }, [load])
+      const timer = setTimeout(() => void load(), search.trim() ? 250 : 0);
+      return () => { clearTimeout(timer); latest.current++; };
+    }, [load, search])
   );
 
   useSocketEvents(

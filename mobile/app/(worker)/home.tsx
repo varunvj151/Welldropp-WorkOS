@@ -2,7 +2,7 @@ import { session } from '../../src/services/session';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   RefreshControl,
@@ -67,33 +67,39 @@ export default function WorkerHomeScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const latest = useRef(0);
 
   const load = useCallback(async (isPull = false) => {
     if (isPull) setRefreshing(true);
     else setLoading(true);
     setError('');
     const owner = session();
-        try {
+    const generation = ++latest.current;
+    const current = () => generation === latest.current && session() === owner;
+    try {
       const res = await apiRequest<WorkerDashboardData>('/reports/worker-dashboard');
+      if (!current()) return;
       setData(res);
-      await cacheData('worker_dashboard', res, owner);
+      await cacheData('worker_dashboard', res, owner).catch(() => {});
     } catch (err) {
-      const cached = await getCachedData<WorkerDashboardData>('worker_dashboard', owner);
-      if (cached) setData(cached.data);
-      else setError(err instanceof Error ? err.message : 'Unable to load dashboard');
+      if (!current()) return;
+      const cached = !isConnected
+        ? await getCachedData<WorkerDashboardData>('worker_dashboard', owner).catch(() => null) : null;
+      if (!current()) return;
+      setData(cached?.data ?? null);
+      if (!cached) setError(err instanceof Error ? err.message : 'Unable to load dashboard');
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (current()) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  }, [isConnected]);
 
   useFocusEffect(
     useCallback(() => {
-      void load(true);
+      void load();
+      return () => { latest.current++; };
     }, [load])
   );
 
@@ -197,7 +203,7 @@ export default function WorkerHomeScreen() {
                 ],
                 [
                   { label: 'In Review', value: data.counts.awaitingReview, color: palette.warning, filter: 'SUBMITTED' },
-                  { label: 'Overdue', value: data.counts.overdue, color: palette.danger, filter: 'TODO' },
+                  { label: 'Overdue', value: data.counts.overdue, color: palette.danger, filter: 'OVERDUE' },
                 ],
               ].map((pair, rIdx) => (
                 <View key={`wkpi-${rIdx}`} style={styles.kpiRow}>

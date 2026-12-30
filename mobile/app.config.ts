@@ -25,7 +25,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   android: {
     package: 'com.welldropp.workos',
     versionCode: 2,
-    blockedPermissions: ['android.permission.RECORD_AUDIO', 'android.permission.SYSTEM_ALERT_WINDOW'],
+    blockedPermissions: [
+      'android.permission.SYSTEM_ALERT_WINDOW',
+      'android.permission.READ_EXTERNAL_STORAGE',
+      'android.permission.WRITE_EXTERNAL_STORAGE',
+    ],
     allowBackup: false,
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
@@ -72,7 +76,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'expo-image-picker',
       {
         photosPermission: 'WellDropp WorkOS accesses photos so you can attach work evidence to tasks.',
-        cameraPermission: 'WellDropp WorkOS accesses the camera to capture work evidence.',
+        cameraPermission: false,
+        microphonePermission: false,
       },
     ],
   ],
