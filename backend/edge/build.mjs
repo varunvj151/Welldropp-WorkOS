@@ -1,9 +1,27 @@
 import { build } from 'esbuild';
+import { readFileSync } from 'node:fs';
+import { parseConfigFileTextToJson } from 'typescript';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+// Preserve the existing Cloudflare secret bindings, including the database name.
+export function checkWranglerConfig(config) {
+  const privateNames = new Set(['MONGODB_URI','MONGODB_DB_NAME','JWT_ACCESS_SECRET','JWT_REFRESH_SECRET',
+    'FIREBASE_CLIENT_EMAIL','FIREBASE_PROJECT_ID',
+    'FIREBASE_PRIVATE_KEY','S3_ACCESS_KEY_ID','S3_SECRET_ACCESS_KEY','ATLAS_NETWORK_VERIFIED']);
+  for (const scope of [config, ...Object.values(config.env ?? {})]) {
+    if (Object.keys(scope.vars ?? {}).some(name => privateNames.has(name.toUpperCase()))) {
+      throw Error('Remove protected bindings and network approvals from Wrangler vars.');
+    }
+  }
+}
+
 // The local fixture has a separate artifact and cannot be selected by a remote binding.
 export async function bundle(test = false) {
+  const source = readFileSync(new URL('./wrangler.jsonc', import.meta.url), 'utf8');
+  const parsed = parseConfigFileTextToJson('wrangler.jsonc', source);
+  if (parsed.error || !parsed.config) throw Error('Invalid Wrangler configuration');
+  checkWranglerConfig(parsed.config);
   const replacements = new Map([
     ['config/database', 'database'], ['config/firebase', 'firebase'],
     ['middleware/rateLimit', 'rateLimit'], ['realtime/socket', 'events']

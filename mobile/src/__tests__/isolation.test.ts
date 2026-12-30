@@ -6,7 +6,7 @@ import { clearTokens, getAccessToken, getRefreshToken, saveTokens } from '../ser
 import { screenAccess, setSessionOwner } from '../services/session';
 import { cacheData, getCachedData, getOfflineQueue, enqueueMutation, flushOfflineQueue } from '../services/offlineQueue';
 import { connectSocket, disconnectSocket } from '../services/socket';
-import { validateEndpoints, workerOrigin } from '../../endpoints';
+import { validateEndpoints, workerOrigin, releaseOrigin } from '../../endpoints';
 import { WorkerSocket } from '../services/workerSocket';
 
 jest.mock('expo/fetch', () => ({fetch:jest.fn()}));
@@ -168,7 +168,7 @@ it('accepts trusted opaque evidence references',async()=>{
   expect((await downloadAttachment('/files/download/012345678901234567890abc')).byteLength).toBe(2);
 });
 it('rejects insecure release hosts and mixed origins',()=>{
-  const origin=workerOrigin;
+  const origin=releaseOrigin;
   for (const host of ['https://synthetic.onrender.com',origin+'.invalid','https://other.varunvj151.workers.dev'])
     expect(()=>validateEndpoints(host+'/api/v1',host)).toThrow();
   expect(()=>validateEndpoints(origin+'/api/v1',origin)).not.toThrow();

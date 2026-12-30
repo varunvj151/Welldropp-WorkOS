@@ -14,7 +14,6 @@
     "traces": { "enabled": true, "head_sampling_rate": 0.01 }
   },
   "vars": {
-    "MONGODB_DB_NAME": "varunvj151_db_user",
     "STORAGE_PROVIDER": "s3",
     "S3_ENDPOINT": "https://zscveyondlwwjojwsqwy.storage.supabase.co/storage/v1/s3",
     "S3_REGION": "ap-northeast-1",

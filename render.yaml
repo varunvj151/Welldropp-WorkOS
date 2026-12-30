@@ -3,6 +3,7 @@ services:
     name: welldropp-workos-api
     runtime: node
     plan: free
+    region: singapore
     rootDir: backend
     buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
@@ -32,6 +33,8 @@ services:
       - key: MONGODB_URI
         sync: false
       - key: MONGODB_DB_NAME
+        sync: false
+      - key: ATLAS_NETWORK_VERIFIED
         sync: false
       - key: JWT_ACCESS_SECRET
         sync: false

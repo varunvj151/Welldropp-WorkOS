@@ -7,8 +7,19 @@ import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import { Miniflare, Response, convertV4MiniflareOptions } from 'miniflare';
-import { bundle } from './build.mjs';
+import { bundle, checkWranglerConfig } from './build.mjs';
 import { pilot } from './pilot.mjs';
+
+test('rejects plaintext credentials and network approvals in all Wrangler environments', () => {
+  for (const name of ['MONGODB_URI','MONGODB_DB_NAME','JWT_ACCESS_SECRET','JWT_REFRESH_SECRET','FIREBASE_PRIVATE_KEY',
+    'FIREBASE_CLIENT_EMAIL','FIREBASE_PROJECT_ID',
+    'S3_ACCESS_KEY_ID','S3_SECRET_ACCESS_KEY','ATLAS_NETWORK_VERIFIED']) {
+    const scope = {vars:{[name]:'synthetic'}};
+    for (const config of [scope,{env:{production:scope}}])
+      assert.throws(()=>checkWranglerConfig(config), /Remove protected bindings/);
+  }
+  assert.doesNotThrow(()=>checkWranglerConfig({vars:{STORAGE_PROVIDER:'s3'}}));
+});
 
 let mf, rs, db;
 const password = randomUUID();
