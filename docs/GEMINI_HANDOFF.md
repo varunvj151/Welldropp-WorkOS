@@ -1,6 +1,6 @@
 # WellDropp WorkOS release handoff
 
-29 December 2026 · branch `feature/cloudflare-production-migration` · implementation commits `50608a7` and `11fd17b` after `9863ea1`. Work is local. Do not push, merge, activate billing, replace the signing key or modify employee data.
+30 December 2026 · branch `feature/cloudflare-production-migration` · implementation through 6207ca1. Work is local. Do not push, merge, activate billing, replace the signing key or modify employee data.
 
 **No production API or WSS endpoint exists. No release APK exists.** The intended Worker name is `welldropp-workos-api`. The candidate origin in `mobile/endpoints.js` is unverified. Public routes and previews are off. Keep production mobile variables unset until ownership, routing and TLS are verified.
 
@@ -26,7 +26,7 @@ The owner has no always-on gateway and requires zero cost. [Cloudflare dedicated
 
 ## Evidence and commands
 
-99 local tests passed across backend Vitest (56), Worker/Miniflare (12) and Expo Jest (31). Backend compilation, Worker typecheck and dry run, and mobile typecheck passed. New checks cover Atlas URI constraints, delayed logout after device reassignment, queued credential writes, stale FCM OAuth recovery, scheduled recovery and two-account pilot sessions. FCM delivery is simulated. ADB listed no devices. See [results](PRODUCTION_TEST_REPORT.md).
+102 local tests passed across backend Vitest (57), Worker/Miniflare (12) and Expo Jest (33). Backend compilation, Worker typecheck and dry run, and mobile typecheck passed. New checks cover Atlas URI constraints, delayed logout after device reassignment, queued credential writes, stale FCM OAuth recovery, scheduled recovery and two-account pilot sessions. FCM delivery is simulated. No physical Android device was tested. See [results](PRODUCTION_TEST_REPORT.md).
 
 From the repository root with Node 24, installed lockfile dependencies and the cached test binary, rerun only affected suites.
 

@@ -1,19 +1,21 @@
-# Migration verification · 29 December 2026
+# Migration verification · 30 December 2026
 
-**99 passed, zero failed in the final local suites. Production acceptance is BLOCKED.** All three suites were rerun after the startup and transport changes. The count is by test case. Checks within one test are not counted separately.
+**102 passed, zero failed in the final local suites. Production acceptance is BLOCKED.** All three suites were rerun after the startup and transport changes. The count is by test case. Checks within one test are not counted separately.
 
 | Check | Before editing | Migration branch |
 |---|---|---|
 | Backend and mobile TypeScript | Passed | Passed |
 | Backend production TypeScript build | Passed | Passed |
-| Backend Vitest | 50 passed | 56 passed |
-| Expo Jest | 26 passed | 31 passed |
+| Backend Vitest | 50 passed | 57 passed |
+| Expo Jest | 26 passed | 33 passed |
 | Local Worker with Durable Objects | Absent | 12 passed |
-| Wrangler types, edge TypeScript, production bundling and deploy dry run | Absent | Passed. Bundle measured 3,979,061 bytes and 1,138,519 gzip bytes |
+| Wrangler types, edge TypeScript, production bundling and deploy dry run | Absent | Passed. Bundle measured 3,979,099 bytes and 1,138,537 gzip bytes |
 | npm audit | Runtime dependencies reported zero known advisories | Backend including development tools and mobile runtime reported zero known advisories |
-| Android production build, signature and installation | Unavailable | BLOCKED by live backend and release signing requirements. ADB returned no devices |
+| Android production build, signature and installation | Unavailable | BLOCKED by live backend and release signing requirements. No physical device tested |
 
-The latest local run also tested two independent pilot accounts, signed-in task reads after token rotation, WSS reconnect, late device logout, OAuth recovery after 401, missed hourly work and skipped successful windows. The mobile suite covers queued refresh writes crossing account changes. The signing key passed a challenge and encrypted in-memory restore. No offline backup file was created.
+Offline UI only — `build/output/WellDropp-WorkOS-OFFLINE-UI-PREVIEW.apk` (62,715,362 bytes, SHA-256 `B04AEBA357126FECE11A9647C0AD7A4EB9C95417CE78000E2DD0D15780DA35BB`). Isolated preview package `com.welldropp.workos.preview` 1.0.1-preview (2), ARM64 and x86_64. Android Debug v2 signature verified. Internet permission absent. This snapshot retains legacy storage declarations through API 32. Android 35 emulator installation succeeded. System UI timed out initially. After recovery both inputs were disabled, theme switching worked and a cold restart displayed the preview in 4.38 s according to Activity Manager. No account, backend or push access. Do not distribute.
+
+Added tests cover overdue assignment scope, Android permissions and Windows native build settings. The production JS export passed the origin and credential marker checks locally. The latest local run also tested two independent pilot accounts, signed-in task reads after token rotation, WSS reconnect, late device logout, OAuth recovery after 401, missed hourly work and skipped successful windows. The mobile suite covers queued refresh writes crossing account changes. The signing key passed a challenge and encrypted in-memory restore. No offline backup file was created.
 
 The earlier rerun at the source changes in 88bcdb5 and 13f322e covers missing, excessive and wrong-database roles, Worker response headers and upload limits, and generated signing configuration. Signing checks exercised the plugin output only. The Firebase service account obtained a messaging token and a read-only Android app lookup returned HTTP 200 with matching identifiers. No push was sent. No hosted workflow or two-device test ran. Load measurements below are from the earlier migration run.
 
@@ -32,7 +34,7 @@ See [reproduction commands](CLOUDFLARE_DEPLOYMENT.md). Windows, Node 24.14.1, Wr
 - The Worker harness tested TLS scheme rejection, CORS, credential-free socket URLs, login and profile reads for each role. All 96 protected routes returned 401 without authentication. All 43 ADMIN-only routes returned 403 for a WORKER. ADMIN created an assignment, a worker received the protected event, three simultaneous submissions produced one creation and two replays, and concurrent approvals produced one success, one conflict and one 55-point award.
 - Native WebSocket tests covered forged authentication, private events, single-session logout and deactivation of two concurrent simulated sockets with denied reconnect and refresh. Tests also checked rate limiting and simulated quarter-hour and hourly scheduled dispatch. Shard failover, long idle hibernation and real cross-network delivery remain unverified.
 - Workerd generated an OAuth assertion using an ephemeral RSA key. The simulated provider verified its signature, audience and scope and checked the FCM v1 payload. An UNREGISTERED response disabled the matching test token. Signed S3 requests used a simulated endpoint. Upload, owner download, cross-account denial and tamper rejection passed. The simulated tests made no live provider requests. Hosted quota behavior and physical push delivery remain unverified.
-- Mobile tests covered API refresh, cross-account caches and pending submissions, credential-safe downloads, exact host checks and the native WebSocket client with mocked network events. New notification cases cover permission denial, token rotation, account changes during registration and tap routing. No physical device or APK test was performed.
+- Mobile tests covered API refresh, cross-account caches and pending submissions, credential-safe downloads, exact host checks and the native WebSocket client with mocked network events. New notification cases cover permission denial, token rotation, account changes during registration and tap routing. No physical device or production APK test was performed.
 - During development the local harness required Miniflare 5 option conversion, a longer replica-set startup allowance and explicit multipart serialization. The runtime exposed an unsupported redirect mode. Worker fetches now use manual redirects and reject non-success responses. The final suites passed after these corrections. Vitest emitted a future loader warning and Mongoose emitted deprecation warnings for the new option.
 
 ## Controlled Node load run
